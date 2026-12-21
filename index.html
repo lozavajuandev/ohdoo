@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ohdoo · Varias cuentas de Odoo en una ventana</title>
+    <meta
+      name="description"
+      content="Descarga Ohdoo para Mac con Apple Silicon. Un cliente de código abierto para trabajar con varias cuentas de Odoo en pestañas independientes."
+    />
+    <meta name="theme-color" content="#f9f5f9" />
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header class="frame">
+      <a class="logo" href="#inicio"
+        ><img src="mark.svg" width="48" height="48" alt="" />Ohdoo</a
+      >
+      <nav>
+        <a href="#preguntas" data-en="Questions">Preguntas</a
+        ><button id="language" lang="en" aria-label="English">EN</button
+        ><a href="https://github.com/lozavajuandev/ohdoo">GitHub ↗</a>
+      </nav>
+    </header>
+    <main id="inicio">
+      <section class="hero frame">
+        <div class="copy">
+          <h1>
+            <span data-en="Many accounts.">Varias cuentas.</span><br /><em
+              data-en="One window."
+              >Una ventana.</em
+            >
+          </h1>
+          <p
+            data-en="Open your Odoo accounts in separate tabs. Go from one company’s sales to another’s stock without signing out."
+          >
+            Abre tus cuentas de Odoo en pestañas separadas. Pasa de las ventas
+            de una empresa al inventario de otra sin cerrar sesión.
+          </p>
+          <a
+            class="cta"
+            href="https://github.com/lozavajuandev/ohdoo/releases/download/v0.0.1/Ohdoo-0.0.1-macOS-arm64.dmg"
+            data-en="Download for Mac ↓"
+            >Descargar para Mac ↓</a
+          >
+          <small data-en="Preview 0.0.1 · Apple Silicon · macOS 14 or later"
+            >Versión preliminar 0.0.1 · Apple Silicon · macOS 14 o posterior</small
+          >
+          <small data-en="This version isn’t notarized by Apple. macOS may block it when you first open it."
+            >Esta versión está pendiente de notarización por Apple. macOS puede bloquearla al abrirla por primera vez.</small
+          >
+        </div>
+        <figure id="demo">
+          <svg class="friend" viewBox="0 0 272 151" aria-hidden="true">
+            <path
+              fill="#773669"
+              stroke="#411d3b"
+              stroke-width="3"
+              d="M36 143Q31 76 50 40Q68 5 108 11Q128 12 142 20Q185 9 211 39Q231 63 224 147Z"
+            />
+            <g fill="#fffcf3" stroke="#32162f" stroke-width="3">
+              <ellipse cx="102" cy="66" rx="32" ry="38" />
+              <ellipse cx="165" cy="64" rx="32" ry="38" />
+            </g>
+            <g id="pupils" fill="#32162f">
+              <ellipse cx="110" cy="76" rx="12" ry="17" />
+              <ellipse cx="157" cy="74" rx="12" ry="17" />
+              <g fill="white">
+                <circle cx="113" cy="70" r="4" />
+                <circle cx="160" cy="68" r="4" />
+              </g>
+            </g>
+            <g stroke-linecap="round" fill="none">
+              <path d="M116 111q16 14 32-1" stroke="#ffb18c" stroke-width="5" />
+              <path
+                d="M28 59L9 49M39 39L23 19M228 50l18-17m-6 36 24-6"
+                stroke="#7d3c74"
+                stroke-width="4"
+              />
+            </g>
+          </svg>
+          <div class="window">
+            <div class="tools">
+              <i aria-hidden="true"></i><span>Ohdoo</span>
+              <button
+                id="search"
+                aria-label="Buscar pestañas"
+                data-en-aria="Search tabs"
+                title="⌘ ⇧ K"
+              >
+                <svg viewBox="0 0 20 20">
+                  <circle cx="8.5" cy="8.5" r="6" />
+                  <path d="m13 13 5 5" />
+                </svg>
+              </button>
+              <button
+                id="side"
+                aria-label="Pestañas laterales"
+                data-en-aria="Side tabs"
+                aria-pressed="false"
+              >
+                <svg viewBox="0 0 20 20">
+                  <rect x="2" y="3" width="16" height="14" rx="2" />
+                  <path d="M8 3v14" />
+                </svg>
+              </button>
+            </div>
+            <div class="work">
+              <div
+                id="tabs"
+                role="tablist"
+                aria-label="Cuentas de ejemplo"
+                data-en-aria="Sample accounts"
+              ></div>
+              <div id="panel" role="tabpanel" tabindex="0"></div>
+            </div>
+          </div>
+          <figcaption>
+            <svg aria-hidden="true" viewBox="0 0 50 34">
+              <path d="M48 30Q9 33 6 5m-4 9L6 4l10 6" /></svg
+            ><span data-en="Try the tabs with sample data"
+              >Prueba las pestañas con datos de ejemplo</span
+            >
+          </figcaption>
+        </figure>
+      </section>
+      <section class="notes frame">
+        <div>
+          <h2 data-en="Separate sessions">Sesiones separadas</h2>
+          <p
+            data-en="Each account has its own browser profile. Sign in as two users on the same server."
+          >
+            Cada cuenta tiene su perfil de navegación. Puedes entrar al mismo
+            servidor con dos usuarios distintos.
+          </p>
+        </div>
+        <div>
+          <h2 data-en="Pick up where you left off">Vuelve donde estabas</h2>
+          <p
+            data-en="Ohdoo restores your tabs on launch. Use ⌘ ⇧ K on Mac to find a tab, even one you closed."
+          >
+            Ohdoo recupera tus pestañas al abrirse. En Mac, usa ⌘ ⇧ K para
+            buscar una, incluso si ya la cerraste.
+          </p>
+        </div>
+        <div>
+          <h2 data-en="A lighter desktop">Menos memoria en uso</h2>
+          <p
+            data-en="After 15 minutes, inactive tabs can sleep. Tabs with unsaved work or an active call stay awake."
+          >
+            Tras 15 minutos, las pestañas inactivas pueden descansar. Si hay
+            cambios sin guardar o una llamada, siguen activas.
+          </p>
+        </div>
+      </section>
+      <section id="preguntas" class="frame faq">
+        <h2 data-en="Before you start">Antes de empezar</h2>
+        <div>
+          <details>
+            <summary data-en="How do I install it?">
+              ¿Cómo lo instalo?
+            </summary>
+            <p
+              data-en="Open the disk image and drag Ohdoo into Applications. This preview is for Macs with an Apple chip (M1 or later)."
+            >
+              Abre la imagen de disco y arrastra Ohdoo a Aplicaciones. Esta versión
+              preliminar es para Mac con chip Apple (M1 o posterior).
+            </p>
+            <a
+              href="https://github.com/lozavajuandev/ohdoo/releases/tag/v0.0.1"
+              data-en="Release notes and checksum ↗"
+              >Notas de la versión y suma de verificación ↗</a
+            >
+          </details>
+          <details>
+            <summary data-en="Which versions does it support?">
+              ¿Con qué versiones funciona?
+            </summary>
+            <p
+              data-en="Ohdoo supports Odoo 18, 19 and 20. The download is for macOS. You can build the Windows and Linux versions from source."
+            >
+              Funciona con Odoo 18, 19 y 20. La descarga es para macOS.
+              Puedes compilar las versiones de Windows y Linux desde el código fuente.
+            </p>
+          </details>
+          <details>
+            <summary data-en="Where are my sessions stored?">
+              ¿Dónde quedan mis sesiones?
+            </summary>
+            <p
+              data-en="Cookies stay in each account’s local profile. Ohdoo never reads or saves your password. Removing an account also removes its profile."
+            >
+              Las cookies quedan en el perfil local de cada cuenta. Ohdoo no lee
+              ni guarda tus contraseñas. Al eliminar una cuenta, también se
+              elimina su perfil.
+            </p>
+          </details>
+        </div>
+      </section>
+    </main>
+    <footer class="frame">
+      <span
+        data-en="Independent project. Ohdoo is not affiliated with Odoo S.A."
+        >Proyecto independiente, sin afiliación con Odoo S.A.</span
+      ><a href="https://juanjoselozano.com">dev by Jay Jay ↗</a>
+    </footer>
+    <dialog aria-labelledby="finderTitle">
+      <div>
+        <strong id="finderTitle" data-en="Find a tab">Buscar pestaña</strong
+        ><button id="close" aria-label="Cerrar" data-en-aria="Close">×</button>
+      </div>
+      <input type="search" aria-labelledby="finderTitle" autocomplete="off" />
+      <div id="results"></div>
+    </dialog>
+  </body>
+</html>

@@ -400,6 +400,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         in_another_account(app, first, second, &home)
     });
     a3.activate()?;
+    report.add("a favorite opens its page again", {
+        favorites(app, first, &home)
+    });
+    a3.activate()?;
     report.add("the pages of production and test show what they are", {
         marking(app, first, &home, &b2)
     });
@@ -844,6 +848,75 @@ fn in_another_account(app: &AppHandle, from: InstanceId, to: InstanceId, home: &
     copy.run("return (await fetch('/whoami')).text()")
         .and_then(|user| same(user, "user=bob".into()))?;
     shell::close_tabs(app, &[source.tab, copy.tab]).map_err(text)
+}
+
+fn favorites(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
+    let shell = app.state::<Shell>();
+    let own = || {
+        let favorites = shell.snapshot().favorites;
+        let own = favorites.iter().filter(|one| one.instance == instance);
+        own.map(|one| (one.title.clone(), one.url.path().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let page = Page::open(app, instance, &format!("{home}/odoo/sales"))?;
+    // As Odoo does: the title and the address change and no page loads.
+    page.js("document.title = '(2) Late orders'; history.pushState(null, '', '/odoo/late'); 0")?;
+    wait("the title", || {
+        let tabs = shell.snapshot().tabs;
+        tabs.iter()
+            .find(|tab| tab.title == "(2) Late orders")
+            .map(|_| ())
+    })?;
+    menu_key(app, "d", false, "favorite")?;
+    let late = ("Late orders".to_owned(), "/odoo/late".to_owned());
+    wait("the favorite", || (own() == [late.clone()]).then_some(()))?;
+    same(shell.snapshot().starred.contains(&page.tab), true)?;
+    shell::close_tab(app, page.tab).map_err(text)?;
+
+    let interface = Page {
+        app: app.clone(),
+        tab: page.tab,
+        webview: app.get_webview(shell::UI).ok_or("no interface")?,
+    };
+    let choose = |what: &str| {
+        shell::show(app, View::Finder).map_err(text)?;
+        wait("the finder", || {
+            (interface.js("!document.querySelector('#finder').hidden") == Ok(true.into()))
+                .then_some(())
+        })?;
+        wait("the favorite in the finder", || {
+            let script = format!(
+                "{{ const row = [...document.querySelectorAll('#found li')].find((row) =>
+                       row.querySelector('.close') && row.textContent.includes('Late orders'));
+                   row?.{what}; Boolean(row) }}"
+            );
+            (interface.js(&script) == Ok(true.into())).then_some(())
+        })
+    };
+    let shown = || {
+        let now = shell.snapshot();
+        let active = now.tabs.iter().find(|tab| Some(tab.id) == now.active);
+        (
+            now.view,
+            active.map(|tab| (tab.id, tab.url.path().to_owned())),
+        )
+    };
+    let before = shell.snapshot().tabs.len();
+    choose("click()")?;
+    let opened = wait("the page", || match shown() {
+        (View::Page, Some((tab, path))) if path == "/odoo/late" => Some(tab),
+        _ => None,
+    })?;
+    same(shell.snapshot().tabs.len(), before + 1)?;
+    // Again goes to the same tab.
+    choose("click()")?;
+    wait("the page again", || {
+        (shown() == (View::Page, Some((opened, "/odoo/late".into())))).then_some(())
+    })?;
+    same(shell.snapshot().tabs.len(), before + 1)?;
+    choose("querySelector('.close').click()")?;
+    wait("it to go", || own().is_empty().then_some(()))?;
+    shell::close_tab(app, opened).map_err(text)
 }
 
 fn marking(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> Outcome {

@@ -41,7 +41,9 @@ nobody has used them day to day.
 - Turns the developer mode of Odoo on and off with the bug button or
   `Cmd+Shift+D`. A double click on the button loads the assets too. Like in Odoo,
   it is for the whole account: its other tabs change when they load again.
-- Finds a tab, an account or a closed tab as you type (`Cmd+Shift+K`).
+- Keeps the pages you add to your favorites with `Cmd+D`: a list,
+  a report or a record. They are on this computer, not in Odoo.
+- Finds a tab, a favorite, an account or a closed tab as you type (`Cmd+Shift+K`).
 - Finds a text in the page (`Cmd+F`), also inside the fields of a form. It counts
   and marks every match, and `nomina` finds `Nómina`.
 - Goes back and forward through what you saw in a tab, with `Cmd+[` and `Cmd+]`
@@ -94,7 +96,7 @@ cargo run
 
 Shortcuts on macOS (on Windows and Linux, `Ctrl` takes the place of `Cmd`): `Cmd+T` new tab, `Cmd+W` close, `Cmd+Shift+T` reopen,
 `Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+D` developer mode,
-`Cmd+Shift+K` find a tab, `Cmd+F` find in the page, `Cmd+Shift+S` hide or show the tabs,
+`Cmd+Shift+K` find a tab, `Cmd+F` find in the page, `Cmd+D` add to the favorites or remove, `Cmd+Shift+S` hide or show the tabs,
 `Cmd+Shift+E` move them to the left or to the top, `Ctrl+Shift+PageUp` and
 `Ctrl+Shift+PageDown` move the tab, `Cmd+Alt+L`
 downloads (`Ctrl+J` on Windows and Linux).

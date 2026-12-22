@@ -24,10 +24,10 @@ const TEXT = {
         },
         seek: "Find in the page", before: "Previous match", after: "Next match", enough: "Stop finding",
         none: "None",
-        find: "Find a tab or instance", nothing: "Nothing matches.", closed: "Closed", open: "New tab",
+        find: "Find a tab, favorite or instance", nothing: "Nothing matches.", closed: "Closed", open: "New tab", favorite: "Favorite",
         menu: {
             reload: "Reload", duplicate: "Duplicate", open_in: "Open in another account", copy_url: "Copy URL", browser: "Open in the browser",
-            pin: "Pin", unpin: "Unpin", sleep: "Put to sleep", sleep_unsaved: "Cannot sleep: it has unsaved work",
+            star: "Add to favorites", unstar: "Remove from favorites", pin: "Pin", unpin: "Unpin", sleep: "Put to sleep", sleep_unsaved: "Cannot sleep: it has unsaved work",
             sleep_needed: "Cannot sleep: it receives your messages", sleep_others: "Put the other tabs to sleep",
             close: "Close", close_others: "Close the other tabs", close_right: "Close the tabs to the right",
             close_below: "Close the tabs below", reopen: "Reopen the last closed tab",
@@ -56,10 +56,10 @@ const TEXT = {
         },
         seek: "Buscar en la página", before: "Coincidencia anterior", after: "Coincidencia siguiente",
         enough: "Dejar de buscar", none: "Ninguna",
-        find: "Buscar una pestaña o instancia", nothing: "Nada coincide.", closed: "Cerrada", open: "Nueva pestaña",
+        find: "Buscar una pestaña, favorita o instancia", nothing: "Nada coincide.", closed: "Cerrada", open: "Nueva pestaña", favorite: "Favorita",
         menu: {
             reload: "Recargar", duplicate: "Duplicar", open_in: "Abrir en otra cuenta", copy_url: "Copiar URL", browser: "Abrir en el navegador",
-            pin: "Fijar", unpin: "Dejar de fijar", sleep: "Dormir", sleep_unsaved: "No puede dormir: tiene trabajo sin guardar",
+            star: "Agregar a favoritos", unstar: "Quitar de favoritos", pin: "Fijar", unpin: "Dejar de fijar", sleep: "Dormir", sleep_unsaved: "No puede dormir: tiene trabajo sin guardar",
             sleep_needed: "No puede dormir: recibe tus mensajes", sleep_others: "Dormir las demás pestañas",
             close: "Cerrar", close_others: "Cerrar las demás pestañas", close_right: "Cerrar las pestañas de la derecha",
             close_below: "Cerrar las pestañas de abajo", reopen: "Reabrir la última pestaña cerrada",
@@ -91,7 +91,9 @@ function tabElement(tab, state) {
     element.className = "tab";
     element.dataset.instance = instance?.color;
     element.dataset.kind = instance?.kind;
-    element.title = [title, instance?.name, kindName(instance), tab.asleep && text.asleep].filter(Boolean).join("\n");
+    const starred = state.starred.includes(tab.id);
+    element.toggleAttribute("data-starred", starred);
+    element.title = [title, instance?.name, kindName(instance), starred && text.favorite, tab.asleep && text.asleep].filter(Boolean).join("\n");
     const active = tab.id === state.active && state.view === "page";
     element.toggleAttribute("data-active", active);
     element.toggleAttribute("data-asleep", tab.asleep);
@@ -278,7 +280,7 @@ function downloadElement(download) {
 // Lowercase and without accents, so that "nomina" finds "Nómina".
 const plain = (string) => string.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-/** What the finder offers, best first: open tabs, instances, closed tabs. */
+/** What the finder offers, best first: open tabs, favorites, instances, closed tabs. */
 function findable(state) {
     const item = (id, title, note, run) => {
         const instance = state.instances.find((instance) => instance.id === id);
@@ -292,6 +294,10 @@ function findable(state) {
             const tab = state.tabs.find((tab) => tab.id === id);
             return item(tab.instance, tab.title, "", () => invoke("ui_activate_tab", { tab: id }));
         }),
+        ...state.favorites.map((favorite, position) => ({
+            ...item(favorite.instance, favorite.title, text.favorite, () => invoke("ui_open_favorite", { place: position })),
+            remove: () => invoke("ui_remove_favorite", { place: position }),
+        })),
         ...state.instances.map(({ id, name }) =>
             item(id, name, state.unread[id] ? text.unread(state.unread[id]) : text.open, () => invoke("ui_open_tab", { instance: id }))),
         ...state.closed.map((tab, position) =>
@@ -327,6 +333,17 @@ function search(state) {
         const note = document.createElement("small");
         note.textContent = one.note;
         element.append(title, note);
+        if (one.remove) {
+            const remove = button("close", "×", async () => {
+                await one.remove();
+                search(await invoke("ui_state"));
+                $("#finder input").focus();
+            });
+            describe(remove, text.menu.unstar);
+            remove.tabIndex = -1;
+            remove.addEventListener("click", (event) => event.stopPropagation());
+            element.append(remove);
+        }
         element.addEventListener("click", one.run);
         return element;
     }));

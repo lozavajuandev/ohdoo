@@ -53,6 +53,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .tab[data-pinned] > .title { padding-right: 10px; }
 .tab[data-pinned] > .title::before { width: 12px; height: 12px; margin-left: -2px; border-radius: 0; box-shadow: none; background: var(--instance); clip-path: path("M3.5 0h5v1.2l-.8.6v3L10 6.8V8H6.6v4H5.4V8H2V6.8L4.3 4.8v-3l-.8-.6z"); }
 .tab[data-pinned][data-asleep] > .title::before { opacity: .55; }
+.tab[data-starred]:not([data-pinned]) > .title::after { content: "★"; flex: none; font-size: 11px; color: var(--quiet); }
 .tab[data-dragging] { background: var(--page); color: var(--text); box-shadow: 0 2px 8px rgb(0 0 0 / .2); }
 #saved[data-running] { animation: saving 1.2s ease-in-out infinite alternate; }
 @keyframes saving { to { opacity: .35; } }
@@ -112,6 +113,8 @@ li small { color: var(--quiet); }
 #finder li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--instance); }
 #finder li:hover { background: color-mix(in srgb, var(--strip) 60%, transparent); }
 #finder li[aria-selected="true"] { background: var(--strip); }
+#finder .close { flex: none; width: 20px; height: 20px; margin: -2px -6px -2px 0; padding: 0; line-height: 1; color: var(--quiet); }
+#finder .close:hover { background: var(--line); color: var(--text); }
 #finder small { flex: none; max-width: 45%; margin-left: auto; }
 #finder p { padding: 0 14px; color: var(--quiet); }
 #downloads strong { flex: 1; padding: 10px 8px; user-select: text; }

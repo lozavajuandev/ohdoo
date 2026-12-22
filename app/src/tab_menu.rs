@@ -29,6 +29,7 @@ pub enum Entry {
     OpenIn(InstanceId),
     CopyUrl,
     Browser,
+    Star,
     Pin,
     Unpin,
     Sleep,
@@ -47,6 +48,8 @@ pub struct Labels {
     open_in: String,
     copy_url: String,
     browser: String,
+    star: String,
+    unstar: String,
     pin: String,
     unpin: String,
     sleep: String,
@@ -94,6 +97,11 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
     } else {
         (Entry::Pin, &text.pin)
     };
+    let star = if snapshot.starred.contains(&id) {
+        &text.unstar
+    } else {
+        &text.star
+    };
     let close_after = match snapshot.preferences.tabs_side {
         TabsSide::Top => &text.close_right,
         TabsSide::Left => &text.close_below,
@@ -126,6 +134,7 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
     let menu = menu
         .item(&item(Entry::Reload, &text.reload, !tab.asleep)?)
         .separator()
+        .item(&item(Entry::Star, star, true)?)
         .item(&item(pin, pin_text, true)?)
         .item(&item(Entry::Sleep, sleep, can_rest)?)
         .item(&item(
@@ -185,6 +194,7 @@ pub async fn run(app: &AppHandle, entry: Entry, tab: TabId) -> tauri::Result<()>
             }
             Ok(())
         }
+        Entry::Star => shell::toggle_favorite(app, tab),
         Entry::Pin => {
             shell::pin(app, tab, true);
             Ok(())

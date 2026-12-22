@@ -8,10 +8,10 @@ use std::{
 };
 
 use client_core::{
-    AddressError, Area, Changes, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance,
-    InstanceId, Kind, Preferences, RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom,
-    arrange, decide, for_new_tab, give_colors, glide, has_credentials, is_openable_externally,
-    is_web_link, linked_page, move_instance, wants_tabs,
+    AddressError, Area, Changes, Cover, Decision, DeveloperMode, EDGE, Favorite, Favorites, Frame,
+    GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SavedTab, Session, Tab,
+    TabId, Tabs, Zoom, arrange, decide, for_new_tab, give_colors, glide, has_credentials,
+    is_openable_externally, is_web_link, linked_page, move_instance, plain_title, wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -83,6 +83,7 @@ struct State {
     tabs: Tabs,
     view: View,
     downloads: Downloads,
+    favorites: Favorites,
     preferences: Preferences,
     /// Hidden tabs are out because the mouse is on them.
     revealed: bool,
@@ -162,6 +163,9 @@ pub struct Snapshot {
     /// All tabs, the last one used first.
     pub recent: Vec<TabId>,
     pub closed: Vec<SavedTab>,
+    pub favorites: Vec<Favorite>,
+    /// The tabs that show one of them.
+    pub starred: Vec<TabId>,
     pub view: View,
     pub downloads: Downloads,
     pub preferences: Preferences,
@@ -172,6 +176,13 @@ pub struct Snapshot {
     pub finding: Option<u32>,
     /// The window buttons of macOS sit on top of our interface.
     pub window_buttons: bool,
+}
+
+impl State {
+    fn favorite_of(&self, tab: &Tab) -> bool {
+        let mut favorites = self.favorites.list().iter();
+        favorites.any(|one| one.is(tab.instance, &tab.url))
+    }
 }
 
 impl Shell {
@@ -190,6 +201,12 @@ impl Shell {
             active,
             recent: state.tabs.recent(),
             closed: state.tabs.closed().cloned().collect(),
+            favorites: state.favorites.list().to_vec(),
+            starred: {
+                let tabs = state.tabs.list().iter();
+                let starred = tabs.filter(|tab| state.favorite_of(tab));
+                starred.map(|tab| tab.id).collect()
+            },
             view: match state.view {
                 View::Page if active.is_none() => View::Instances,
                 view => view,
@@ -204,6 +221,10 @@ impl Shell {
 
     fn save_instances(&self, state: &State) -> std::io::Result<()> {
         store::save(&self.folder.join("instances.json"), &state.instances)
+    }
+
+    fn save_favorites(&self, state: &State) -> std::io::Result<()> {
+        store::save(&self.folder.join("favorites.json"), &state.favorites)
     }
 
     pub fn session(&self) -> Session {
@@ -283,12 +304,15 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     give_colors(&mut instances);
     // Damaged preferences are not worth refusing to start.
     let preferences = store::load(&folder.join("preferences.json")).unwrap_or_default();
+    let mut favorites: Favorites = store::load(&folder.join("favorites.json")).unwrap_or_default();
+    favorites.keep(&instances);
     for instance in &instances {
         grant_bridge(app, instance)?;
     }
     app.manage(Shell {
         state: Mutex::new(State {
             instances,
+            favorites,
             preferences,
             ..State::default()
         }),
@@ -712,6 +736,13 @@ pub async fn remove_instance(app: &AppHandle, id: InstanceId) -> tauri::Result<(
         let mut state = shell.lock();
         state.instances.retain(|instance| instance.id != id);
         state.tabs.forget_closed(id);
+        let State {
+            favorites,
+            instances,
+            ..
+        } = &mut *state;
+        favorites.keep(instances);
+        shell.save_favorites(&state)?;
         shell.save_instances(&state)?;
     }
     changed(app);
@@ -1210,6 +1241,63 @@ fn open_next_to(
         changed(app);
     }
     Ok(())
+}
+
+/// Adds the page of a tab to the favorites, or takes it out. Not for the main
+/// thread.
+pub fn toggle_favorite(app: &AppHandle, id: TabId) -> tauri::Result<()> {
+    let Some(page) = address(app, id) else {
+        return Ok(());
+    };
+    let shell = app.state::<Shell>();
+    {
+        let mut state = shell.lock();
+        let State {
+            tabs,
+            favorites,
+            instances,
+            ..
+        } = &mut *state;
+        let Some(tab) = tabs.get_mut(id) else {
+            return Ok(());
+        };
+        favorites.toggle(tab.instance, plain_title(&tab.title), &page);
+        // Nor the page of a sign-in provider, which leads nowhere by itself.
+        favorites.keep(instances);
+        tab.url = page;
+        shell.save_favorites(&state)?;
+    }
+    changed(app);
+    Ok(())
+}
+
+pub fn remove_favorite(app: &AppHandle, place: usize) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    {
+        let mut state = shell.lock();
+        state.favorites.remove(place);
+        shell.save_favorites(&state)?;
+    }
+    changed(app);
+    Ok(())
+}
+
+/// Goes to the tab that shows a favorite, or opens one.
+pub fn open_favorite(app: &AppHandle, place: usize) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let (favorite, open) = {
+        let state = shell.lock();
+        let Some(favorite) = state.favorites.list().get(place).cloned() else {
+            return Ok(());
+        };
+        let mut tabs = state.tabs.list().iter();
+        let open = tabs.find(|tab| favorite.is(tab.instance, &tab.url));
+        (favorite, open.map(|tab| tab.id))
+    };
+    match open {
+        Some(tab) => activate_tab(app, tab),
+        None => open_tab(app, favorite.instance, favorite.url).map(|_| ()),
+    }
 }
 
 pub fn pin(app: &AppHandle, id: TabId, pinned: bool) {

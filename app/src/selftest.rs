@@ -808,6 +808,13 @@ fn tab_options(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
         shell::address(app, now.active.ok_or("no copy")?),
         Some(format!("{home}/draft").parse().map_err(text)?),
     )?;
+    // A page that is still loading counts as busy, and closing the others spares it.
+    let copy = Page {
+        app: app.clone(),
+        tab: now.active.ok_or("no copy")?,
+        webview: shell::active_webview(app).ok_or("the copy has no webview")?,
+    };
+    copy.ready()?;
 
     source.js(
         "{ const field = document.createElement('textarea'); field.className = 'o-mail-Composer-input';

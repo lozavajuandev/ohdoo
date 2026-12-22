@@ -130,10 +130,7 @@ unsafe extern "C-unwind" fn confirm_leaving(
         return reply.call((Bool::NO,));
     }
     let leaves = MainThreadMarker::new().is_none_or(|main| {
-        let spanish = NSLocale::preferredLanguages()
-            .firstObject()
-            .is_some_and(|language| language.to_string().starts_with("es"));
-        let [title, text, leave, stay] = if spanish {
+        let [title, text, leave, stay] = if in_spanish() {
             [
                 "¿Salir de esta página?",
                 "Es posible que los cambios no se hayan guardado.",
@@ -344,85 +341,162 @@ pub async fn sites_with_data(app: &AppHandle, id: InstanceId) -> tauri::Result<u
     Ok(receiver.await.unwrap_or(usize::MAX))
 }
 
+/// Whether the person has the system in Spanish, which is what decides the
+/// language of our interface too.
+pub fn in_spanish() -> bool {
+    NSLocale::preferredLanguages()
+        .firstObject()
+        .is_some_and(|language| language.to_string().starts_with("es"))
+}
+
 pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let item = |id: &str, text: &str, keys: &str| {
-        MenuItemBuilder::with_id(id, text)
+    let spanish = in_spanish();
+    let say = |english: &'static str, other: &'static str| if spanish { other } else { english };
+    let item = |id: &str, english, other, keys: &str| {
+        MenuItemBuilder::with_id(id, say(english, other))
             .accelerator(keys)
             .build(app)
     };
     let about = AboutMetadata {
-        comments: Some("Not affiliated with Odoo S.A.".into()),
+        comments: Some(
+            say(
+                "Not affiliated with Odoo S.A.",
+                "Sin relación con Odoo S.A.",
+            )
+            .into(),
+        ),
         ..AboutMetadata::default()
     };
     let program = SubmenuBuilder::new(app, "Ohdoo")
-        .about(Some(about))
+        .about_with_text(say("About Ohdoo", "Acerca de Ohdoo"), Some(about))
         .separator()
-        .hide()
-        .hide_others()
-        .show_all()
+        .hide_with_text(say("Hide Ohdoo", "Ocultar Ohdoo"))
+        .hide_others_with_text(say("Hide Others", "Ocultar otros"))
+        .show_all_with_text(say("Show All", "Mostrar todo"))
         .separator()
-        .quit()
+        .quit_with_text(say("Quit Ohdoo", "Salir de Ohdoo"))
         .build()?;
-    let file = SubmenuBuilder::new(app, "File")
-        .item(&item("new-tab", "New Tab", "Cmd+T")?)
-        .item(&item("reopen-tab", "Reopen Closed Tab", "Cmd+Shift+T")?)
-        .item(&item("find", "Find a Tab or Instance", "Cmd+Shift+K")?)
+    let file = SubmenuBuilder::new(app, say("File", "Archivo"))
+        .item(&item("new-tab", "New Tab", "Nueva pestaña", "Cmd+T")?)
+        .item(&item(
+            "reopen-tab",
+            "Reopen Closed Tab",
+            "Reabrir la pestaña cerrada",
+            "Cmd+Shift+T",
+        )?)
+        .item(&item(
+            "find",
+            "Find a Tab or Instance",
+            "Buscar una pestaña o instancia",
+            "Cmd+Shift+K",
+        )?)
         .separator()
-        .item(&item("close-tab", "Close Tab", "Cmd+W")?)
+        .item(&item("close-tab", "Close Tab", "Cerrar pestaña", "Cmd+W")?)
         .build()?;
-    let edit = SubmenuBuilder::new(app, "Edit")
-        .undo()
-        .redo()
+    let edit = SubmenuBuilder::new(app, say("Edit", "Edición"))
+        .undo_with_text(say("Undo", "Deshacer"))
+        .redo_with_text(say("Redo", "Rehacer"))
         .separator()
-        .cut()
-        .copy()
-        .paste()
-        .select_all()
+        .cut_with_text(say("Cut", "Cortar"))
+        .copy_with_text(say("Copy", "Copiar"))
+        .paste_with_text(say("Paste", "Pegar"))
+        .select_all_with_text(say("Select All", "Seleccionar todo"))
         .separator()
-        .item(&item("find-in-page", "Find in the Page", "Cmd+F")?)
+        .item(&item(
+            "find-in-page",
+            "Find in the Page",
+            "Buscar en la página",
+            "Cmd+F",
+        )?)
         .build()?;
-    let view = SubmenuBuilder::new(app, "View")
-        .item(&item("back", "Back", "Cmd+[")?)
-        .item(&item("forward", "Forward", "Cmd+]")?)
-        .item(&item("reload", "Reload Page", "Cmd+R")?)
+    let view = SubmenuBuilder::new(app, say("View", "Visualización"))
+        .item(&item("back", "Back", "Atrás", "Cmd+[")?)
+        .item(&item("forward", "Forward", "Adelante", "Cmd+]")?)
+        .item(&item(
+            "reload",
+            "Reload Page",
+            "Recargar la página",
+            "Cmd+R",
+        )?)
         .item(&item(
             "developer-mode",
             "Developer Mode of Odoo",
+            "Modo desarrollador de Odoo",
             "Cmd+Shift+D",
         )?)
         .separator()
-        .item(&item("zoom-in", "Zoom In", "Cmd+Shift+=")?)
-        .item(&item("zoom-in", "Zoom In", "Cmd+=")?)
-        .item(&item("zoom-out", "Zoom Out", "Cmd+-")?)
-        .item(&item("zoom-reset", "Actual Size", "Cmd+0")?)
+        .item(&item("zoom-in", "Zoom In", "Ampliar", "Cmd+Shift+=")?)
+        .item(&item("zoom-in", "Zoom In", "Ampliar", "Cmd+=")?)
+        .item(&item("zoom-out", "Zoom Out", "Reducir", "Cmd+-")?)
+        .item(&item("zoom-reset", "Actual Size", "Tamaño real", "Cmd+0")?)
         .separator()
-        .item(&item("hide-tabs", "Hide or Show Tabs", "Cmd+Shift+S")?)
+        .item(&item(
+            "hide-tabs",
+            "Hide or Show Tabs",
+            "Ocultar o mostrar las pestañas",
+            "Cmd+Shift+S",
+        )?)
         .item(&item(
             "move-tabs",
             "Tabs on the Left or on Top",
+            "Pestañas a la izquierda o arriba",
             "Cmd+Shift+E",
         )?)
         .separator()
-        .fullscreen()
+        .fullscreen_with_text(say("Full Screen", "Pantalla completa"))
         .build()?;
-    let window = SubmenuBuilder::new(app, "Window")
-        .minimize()
+    let window = SubmenuBuilder::new(app, say("Window", "Ventana"))
+        .minimize_with_text(say("Minimize", "Minimizar"))
         .separator()
-        .item(&item("next-tab", "Next Tab", "Ctrl+Tab")?)
-        .item(&item("previous-tab", "Previous Tab", "Ctrl+Shift+Tab")?)
+        .item(&item(
+            "next-tab",
+            "Next Tab",
+            "Pestaña siguiente",
+            "Ctrl+Tab",
+        )?)
+        .item(&item(
+            "previous-tab",
+            "Previous Tab",
+            "Pestaña anterior",
+            "Ctrl+Shift+Tab",
+        )?)
         .separator()
-        .item(&item("tab-back", "Move Tab Back", "Ctrl+Shift+PageUp")?)
+        .item(&item(
+            "tab-back",
+            "Move Tab Back",
+            "Mover la pestaña atrás",
+            "Ctrl+Shift+PageUp",
+        )?)
         .item(&item(
             "tab-forward",
             "Move Tab Forward",
+            "Mover la pestaña adelante",
             "Ctrl+Shift+PageDown",
         )?)
         .separator()
-        .item(&item("downloads", "Downloads", "Cmd+Alt+L")?)
+        .item(&item("downloads", "Downloads", "Descargas", "Cmd+Alt+L")?)
         .build()?;
     MenuBuilder::new(app)
         .items(&[&program, &file, &edit, &view, &window])
         .build()
+}
+
+/// Every text of the menu, to look for one in the wrong language.
+#[cfg(feature = "selftest")]
+pub fn menu_texts() -> Vec<String> {
+    let menu = MainThreadMarker::new().and_then(|main| {
+        let app = NSApplication::sharedApplication(main);
+        app.mainMenu()
+    });
+    let items = menu.iter().flat_map(|menu| menu.itemArray());
+    let submenus = items.filter_map(|item| item.submenu());
+    submenus
+        .flat_map(|menu| {
+            let items = menu.itemArray().into_iter().map(|item| item.title());
+            std::iter::once(menu.title()).chain(items)
+        })
+        .map(|title| title.to_string())
+        .collect()
 }
 
 /// Presses a key with Command on the menu, which works on a locked screen too.

@@ -7,7 +7,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
-    shell::{self, Shell, Snapshot, View},
+    shell::{self, Found, Shell, Snapshot, View},
     tab_menu::{self, Labels},
 };
 
@@ -82,6 +82,16 @@ pub async fn ui_show_tab_menu(app: AppHandle, tab: TabId, labels: Labels) -> Rep
 #[tauri::command]
 pub async fn ui_show(app: AppHandle, view: View) -> Reply {
     shell::show(&app, view).map_err(text)
+}
+
+#[tauri::command]
+pub async fn ui_find_in_page(app: AppHandle, text: String, step: i8) -> Found {
+    shell::find_text(&app, &text, step).await
+}
+
+#[tauri::command]
+pub async fn ui_stop_finding(app: AppHandle) -> Reply {
+    shell::stop_finding(&app).await.map_err(text)
 }
 
 /// Shows the file in its folder. It never opens it: an Odoo user can attach a

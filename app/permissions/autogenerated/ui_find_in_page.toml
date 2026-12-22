@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ui-find-in-page"
+description = "Enables the ui_find_in_page command without any pre-configured scope."
+commands.allow = ["ui_find_in_page"]
+
+[[permission]]
+identifier = "deny-ui-find-in-page"
+description = "Denies the ui_find_in_page command without any pre-configured scope."
+commands.deny = ["ui_find_in_page"]

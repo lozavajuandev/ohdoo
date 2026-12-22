@@ -36,6 +36,8 @@ const BRIDGE: &str = include_str!("../../bridge/bridge.js");
 const SHORTCUTS: &str = include_str!("../../bridge/shortcuts.js");
 /// Asks a page whether closing it would lose something.
 const BUSY: &str = include_str!("../../bridge/busy.js");
+/// Finds a text in a page and marks it.
+const FIND: &str = include_str!("../../bridge/find.js");
 /// How long a page has to say whether it would lose something.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// What `web.layout` of Odoo leaves in every page it makes.
@@ -82,6 +84,10 @@ struct State {
     /// Hidden tabs are out because the mouse is on them.
     revealed: bool,
     window_buttons: bool,
+    /// The tab whose page the person is looking for a text in.
+    finding: Option<TabId>,
+    /// How many times they asked to, so that asking again goes back to the field.
+    finds: u32,
     /// Where our interface and the page were put last, in that order.
     placed: Option<(Area, Area)>,
     /// Set while they move from there to where they go.
@@ -154,7 +160,11 @@ pub struct Snapshot {
     pub view: View,
     pub downloads: Downloads,
     pub preferences: Preferences,
+    /// Hidden tabs are out, because the mouse is on them or for the field that
+    /// finds a text in the page.
     pub revealed: bool,
+    /// Set while that field shows. It changes when the person asks for it again.
+    pub finding: Option<u32>,
     /// The window buttons of macOS sit on top of our interface.
     pub window_buttons: bool,
 }
@@ -166,19 +176,22 @@ impl Shell {
 
     pub fn snapshot(&self) -> Snapshot {
         let state = self.lock();
+        let active = state.tabs.active();
+        let finding = active.is_some() && state.finding == active && state.view == View::Page;
         Snapshot {
             instances: state.instances.clone(),
             tabs: state.tabs.list().to_vec(),
-            active: state.tabs.active(),
+            active,
             recent: state.tabs.recent(),
             closed: state.tabs.closed().cloned().collect(),
             view: match state.view {
-                View::Page if state.tabs.active().is_none() => View::Instances,
+                View::Page if active.is_none() => View::Instances,
                 view => view,
             },
             downloads: state.downloads.clone(),
             preferences: state.preferences,
-            revealed: state.revealed,
+            revealed: state.revealed || (finding && state.preferences.tabs_hidden),
+            finding: finding.then_some(state.finds),
             window_buttons: state.window_buttons,
         }
     }
@@ -523,16 +536,65 @@ pub async fn close_around(app: &AppHandle, id: TabId, after: bool) -> tauri::Res
 
 /// A page that does not answer counts as busy.
 async fn is_busy(webview: &Webview, patience: Duration) -> bool {
+    ask(webview, BUSY, patience).await.as_deref() != Some("false")
+}
+
+/// What a script gives in a page, as JSON, or `None` if it does not answer.
+async fn ask(webview: &Webview, script: &str, patience: Duration) -> Option<String> {
     let (sender, receiver) = oneshot::channel();
     let sender = Mutex::new(Some(sender));
-    let asked = webview.eval_with_callback(BUSY, move |answer| {
+    let asked = webview.eval_with_callback(script, move |answer| {
         let sender = sender.lock().ok().and_then(|mut sender| sender.take());
         if let Some(sender) = sender {
             let _ = sender.send(answer);
         }
     });
-    let answer = tokio::time::timeout(patience, receiver).await;
-    asked.is_err() || !matches!(answer, Ok(Ok(answer)) if answer == "false")
+    asked.ok()?;
+    tokio::time::timeout(patience, receiver).await.ok()?.ok()
+}
+
+/// Which match is in front, from 1, and how many there are. The page says so,
+/// and we only show the numbers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub at: u32,
+    pub of: u32,
+}
+
+/// Brings out the field to find a text in the active page, or goes back to it.
+pub fn find_in_page(app: &AppHandle) -> tauri::Result<()> {
+    {
+        let shell = app.state::<Shell>();
+        let mut state = shell.lock();
+        let Some(active) = state.tabs.active().filter(|_| state.view == View::Page) else {
+            return Ok(());
+        };
+        state.finding = Some(active);
+        state.finds = state.finds.wrapping_add(1);
+    }
+    glide_all(app)?;
+    focus_front(app)
+}
+
+/// Marks a text in the active page. The step is 0 to look for it, and 1 or -1 to
+/// go to the next match or to the one before.
+pub async fn find_text(app: &AppHandle, text: &str, step: i8) -> Found {
+    let Some(webview) = active_webview(app) else {
+        return Found::default();
+    };
+    let text = serde_json::Value::from(text);
+    let script = format!("({FIND})({text}, {})", step.signum());
+    let answer = ask(&webview, &script, PATIENCE).await;
+    let found = answer.and_then(|answer| serde_json::from_str(&answer).ok());
+    found.unwrap_or_default()
+}
+
+/// Takes the field and the marks away and goes back to the page.
+pub async fn stop_finding(app: &AppHandle) -> tauri::Result<()> {
+    find_text(app, "", 0).await;
+    app.state::<Shell>().lock().finding = None;
+    glide_all(app)?;
+    focus_front(app)
 }
 
 /// Lets the pages of one instance, in their own tabs, call the bridge commands.
@@ -1263,11 +1325,17 @@ fn place(webview: &Webview, area: Area) -> tauri::Result<()> {
 /// Puts everything in place and gives the keyboard to whatever is in front.
 fn layout(app: &AppHandle) -> tauri::Result<()> {
     place_all(app)?;
+    focus_front(app)
+}
+
+fn focus_front(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let front = match handle.state::<Shell>().snapshot().view {
-            View::Page => active_webview(&handle),
-            _ => handle.get_webview(UI),
+        let snapshot = handle.state::<Shell>().snapshot();
+        let front = if snapshot.view == View::Page && snapshot.finding.is_none() {
+            active_webview(&handle)
+        } else {
+            handle.get_webview(UI)
         };
         if let Some(webview) = front {
             let _ = webview.set_focus();

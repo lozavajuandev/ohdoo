@@ -18,8 +18,9 @@ nobody has used them day to day.
 - Keeps each account in its own browsing profile: sign in to one server as two
   people at the same time, and nothing is shared.
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
-  edge of the window. Drag a tab to move it. Tabs that do not fit on top scroll
-  sideways.
+  edge of the window. They slide in and out. On the left the page makes room
+  for them, so they never cover it; on top, on macOS, they lie over it. Drag a
+  tab to move it. Tabs that do not fit on top scroll sideways.
 - Opens with the tabs you had, and loads each one when you look at it.
 - Puts a tab to sleep after 15 minutes out of sight, to free its memory. Tabs with
   unsaved changes, a half-written message, a call or a point of sale stay awake,

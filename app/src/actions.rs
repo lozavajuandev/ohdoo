@@ -51,7 +51,7 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
     let shell = app.state::<Shell>();
     let preferences = shell.snapshot().preferences;
     match action {
-        Action::NewTab => shell::show(app, View::Instances),
+        Action::NewTab => shell::new_tab(app),
         Action::Find => shell::show(app, View::Finder),
         Action::Downloads => shell::show(app, View::Downloads),
         Action::ReopenTab => shell::reopen_tab(app, 0),

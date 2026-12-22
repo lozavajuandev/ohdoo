@@ -517,6 +517,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     });
     report.add("the next start brings the tabs back", restoring(app));
     report.add("a link from outside opens its page", links(app, &home));
+    report.add("a new tab asks which of several instances", choosing(app));
     report.add("a web link opens here only if it is of an instance", {
         web_links(app, &home, &external)
     });
@@ -755,6 +756,17 @@ fn copying(app: &AppHandle, page: &Page, home: &str) -> Outcome {
         let _ = with_clipboard(app, |clipboard| clipboard.set_text(before));
     }
     shown.and(kept)
+}
+
+/// Here there are always two instances or more. One alone is in `crates/core`.
+fn choosing(app: &AppHandle) -> Outcome {
+    let shell = app.state::<Shell>();
+    let before = shell.snapshot().tabs.len();
+    shell::new_tab(app).map_err(text)?;
+    let snapshot = shell.snapshot();
+    shell::show(app, View::Page).map_err(text)?;
+    same(snapshot.tabs.len(), before)?;
+    same(snapshot.view, View::Instances)
 }
 
 fn links(app: &AppHandle, home: &str) -> Outcome {

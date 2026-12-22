@@ -17,6 +17,9 @@ nobody has used them day to day.
 - Opens pages of one or more Odoo servers in tabs of a single window.
 - Keeps each account in its own browsing profile: sign in to one server as two
   people at the same time, and nothing is shared.
+- Opens a new tab in your instance without asking when you have only one. With
+  several, such as two people on one database or two databases, it asks which.
+  The people button lists them, to add or remove one.
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
   edge of the window. Drag a tab to move it. Tabs that do not fit on top scroll
   sideways.

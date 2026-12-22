@@ -9,7 +9,7 @@ use std::{
 
 use client_core::{
     Area, Cover, Decision, DeveloperMode, Frame, Instance, InstanceId, Preferences, RateLimiter,
-    Rest, SavedTab, Session, Tab, TabId, Tabs, arrange, decide, has_credentials,
+    Rest, SavedTab, Session, Tab, TabId, Tabs, arrange, decide, for_new_tab, has_credentials,
     is_openable_externally, is_web_link, linked_page,
 };
 use serde::{Deserialize, Serialize};
@@ -605,6 +605,20 @@ pub fn open_tab(app: &AppHandle, instance: InstanceId, url: Url) -> tauri::Resul
     }
     layout(app)?;
     Ok(Some(tab.id))
+}
+
+/// Opens the only instance, or shows the instances to choose one. Not for the
+/// main thread either.
+pub fn new_tab(app: &AppHandle) -> tauri::Result<()> {
+    let only = {
+        let state = app.state::<Shell>();
+        let state = state.lock();
+        for_new_tab(&state.instances).map(|one| (one.id, one.address.clone()))
+    };
+    match only {
+        Some((instance, address)) => open_tab(app, instance, address).map(drop),
+        None => show(app, View::Instances),
+    }
 }
 
 /// Loads the page of a sleeping tab. Not for the main thread either.

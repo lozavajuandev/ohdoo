@@ -279,7 +279,9 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
     tauri::async_runtime::spawn(keep_session(app.clone()));
     tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
-    if WATCH_CURSOR {
+    // The self-test brings the tabs out by itself, with the cursor anywhere,
+    // and the watcher would hide them while it measures.
+    if WATCH_CURSOR && cfg!(not(feature = "selftest")) {
         tauri::async_runtime::spawn(watch_cursor(app.clone()));
     }
 

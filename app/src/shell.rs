@@ -8,9 +8,9 @@ use std::{
 };
 
 use client_core::{
-    Area, Cover, Decision, DeveloperMode, Frame, GLIDE, Instance, InstanceId, Preferences,
+    Area, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId, Preferences,
     RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, arrange, decide, glide,
-    has_credentials, is_openable_externally, is_web_link, linked_page,
+    has_credentials, is_openable_externally, is_web_link, linked_page, wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -44,6 +44,15 @@ const DEVELOPER_MODE: &str = "typeof window.odoo?.debug === 'string' ? odoo.debu
 const SLEEP_AFTER: Duration = Duration::from_secs(15 * 60);
 /// About one screen refresh.
 const FRAME: Duration = Duration::from_millis(16);
+/// Where the app watches the cursor, hidden tabs leave nothing in sight and
+/// the page takes the whole window. WebKitGTK on Wayland cannot tell where the
+/// cursor is, so on Linux an edge of them stays for the mouse to touch.
+const WATCH_CURSOR: bool = cfg!(not(target_os = "linux"));
+const HIDDEN_EDGE: f64 = if WATCH_CURSOR { 0.0 } else { EDGE };
+/// How often to look where the cursor is while the tabs are hidden.
+const WATCH: Duration = Duration::from_millis(40);
+/// A cursor that slips off the tabs for less than this does not hide them.
+const LEAVE: Duration = Duration::from_millis(300);
 
 pub struct Shell {
     state: Mutex<State>,
@@ -270,6 +279,9 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
     tauri::async_runtime::spawn(keep_session(app.clone()));
     tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
+    if WATCH_CURSOR {
+        tauri::async_runtime::spawn(watch_cursor(app.clone()));
+    }
 
     // On macOS the content reaches the top edge and the tabs share the title bar.
     let configs = &app.config().app.windows;
@@ -356,6 +368,48 @@ async fn keep_session(app: AppHandle) {
             saved = Some(session);
         }
     }
+}
+
+/// Brings hidden tabs out when the cursor touches the edge of the window, and
+/// hides them again when it leaves them. Our interface also hides them when
+/// the mouse leaves it, but nothing of it is in sight to bring them out.
+async fn watch_cursor(app: AppHandle) {
+    let mut away_since = None;
+    loop {
+        tokio::time::sleep(WATCH).await;
+        let snapshot = app.state::<Shell>().snapshot();
+        let Ok(window) = window(&app) else { continue };
+        if snapshot.view != View::Page || !snapshot.preferences.tabs_hidden {
+            away_since = None;
+            continue;
+        }
+        let at = cursor(&window).ok().flatten();
+        let wanted = wants_tabs(snapshot.preferences.tabs_side, snapshot.revealed, at);
+        if !snapshot.revealed {
+            // Not through another window that lies over ours.
+            if wanted && window.is_focused().unwrap_or(false) {
+                let _ = reveal_tabs(&app, true);
+            }
+        } else if wanted {
+            away_since = None;
+        } else if away_since.get_or_insert_with(Instant::now).elapsed() >= LEAVE {
+            away_since = None;
+            let _ = reveal_tabs(&app, false);
+        }
+    }
+}
+
+/// Where the cursor is in the window, in logical pixels, or `None` outside it.
+fn cursor(window: &Window) -> tauri::Result<Option<(f64, f64)>> {
+    let scale = window.scale_factor()?;
+    let cursor = window.cursor_position()?;
+    let origin = window.inner_position()?;
+    let size = window.inner_size()?;
+    let x = cursor.x - f64::from(origin.x);
+    let y = cursor.y - f64::from(origin.y);
+    let inside =
+        (0.0..f64::from(size.width)).contains(&x) && (0.0..f64::from(size.height)).contains(&y);
+    Ok(inside.then_some((x / scale, y / scale)))
 }
 
 async fn rest_idle_tabs(app: AppHandle) {
@@ -1176,6 +1230,7 @@ pub fn areas(window: &Window, snapshot: &Snapshot) -> tauri::Result<(Area, Area)
         snapshot.preferences,
         cover,
         FLOATING,
+        HIDDEN_EDGE,
     ))
 }
 

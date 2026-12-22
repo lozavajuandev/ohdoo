@@ -63,9 +63,6 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 [data-side="top"] #new > :last-child, [data-side="top"] #side .top, [data-side="left"] #side .left { display: none; }
 [data-hidden] #hide .slash { display: none; }
 
-/* Hidden tabs keep their size against the inner edge of a narrower window, so
-   that they slide in and out instead of being uncovered from the outer edge. */
-[data-hidden] body { justify-content: flex-end; }
 [data-side="left"] body { flex-direction: row; }
 [data-side="left"] header { flex: none; width: 240px; flex-direction: column; align-items: stretch; gap: 2px; padding: 0 8px 8px; box-shadow: inset -1px 0 var(--line); }
 [data-side="left"] #buttons { order: 0; padding: 0; flex: 0 0 40px; align-items: center; justify-content: flex-end; margin: 0; }

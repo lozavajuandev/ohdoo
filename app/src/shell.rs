@@ -8,7 +8,7 @@ use std::{
 };
 
 use client_core::{
-    Area, Changes, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId,
+    Area, Changes, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId, Kind,
     Preferences, RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom, arrange, decide,
     for_new_tab, give_colors, glide, has_credentials, is_openable_externally, is_web_link,
     linked_page, move_instance, wants_tabs,
@@ -39,6 +39,8 @@ const SHORTCUTS: &str = include_str!("../../bridge/shortcuts.js");
 const BUSY: &str = include_str!("../../bridge/busy.js");
 /// Finds a text in a page and marks it.
 const FIND: &str = include_str!("../../bridge/find.js");
+/// Draws the kind of its instance on a page.
+const MARK: &str = include_str!("../../bridge/mark.js");
 /// How long a page has to say whether it would lose something.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// What `web.layout` of Odoo leaves in every page it makes.
@@ -635,8 +637,28 @@ pub fn change_instance(app: &AppHandle, id: InstanceId, changes: &Changes) -> ta
         instance.change(changes);
         shell.save_instances(&state)?;
     }
+    for tab in shell.snapshot().tabs {
+        if tab.instance == id
+            && let Some(webview) = app.get_webview(&tab_label(&tab))
+        {
+            mark(&webview, id);
+        }
+    }
     changed(app);
     Ok(())
+}
+
+/// Each new document of a page needs its mark again.
+fn mark(webview: &Webview, id: InstanceId) {
+    let Some(instance) = webview.state::<Shell>().instance(id) else {
+        return;
+    };
+    // Not on the page of a sign-in provider, which is not the company.
+    let ours = webview.url().is_ok_and(|url| instance.owns(&url));
+    let kind = if ours { instance.kind } else { Kind::Unmarked };
+    if let Ok(kind) = serde_json::to_string(&kind) {
+        let _ = webview.eval(format!("({MARK})({kind})"));
+    }
 }
 
 pub fn reorder_instance(app: &AppHandle, id: InstanceId, position: usize) -> tauri::Result<()> {
@@ -876,6 +898,7 @@ fn tab_webview(
         } else {
             read_developer_mode(&webview, id);
         }
+        mark(&webview, owner.id);
     });
 
     // Links with `target="_blank"`. `window.open` goes through the bridge.

@@ -5,6 +5,8 @@ const TEXT = {
         instances: "Instances", manage: "Instances: open, add or remove", add: "Add an instance", address: "Address", name: "Name (optional)",
         connect: "Connect", newTab: "New tab", close: "Close tab", remove: "Remove", sure: "Remove and sign out?",
         edit: "Edit", save: "Save", cancel: "Cancel", rename: "Name", color: "Color", up: "Move up", down: "Move down",
+        kind: "Environment", kinds: { unmarked: "Unmarked", production: "Production", test: "Test" },
+        kindHint: "Production and test show a line on the top edge of every page.",
         left: "Tabs on the left", top: "Tabs on top", hide: "Hide the tabs", show: "Keep the tabs in sight",
         empty: "Write the address of your Odoo.", invalid: "That address is not valid.",
         insecure_http: "That address is not encrypted. Use https://, or localhost for tests.",
@@ -31,6 +33,8 @@ const TEXT = {
         instances: "Instancias", manage: "Instancias: abrir, agregar o quitar", add: "Agregar una instancia", address: "Dirección", name: "Nombre (opcional)",
         connect: "Conectar", newTab: "Nueva pestaña", close: "Cerrar pestaña", remove: "Quitar", sure: "¿Quitar y cerrar sesión?",
         edit: "Editar", save: "Guardar", cancel: "Cancelar", rename: "Nombre", color: "Color", up: "Subir", down: "Bajar",
+        kind: "Entorno", kinds: { unmarked: "Sin marcar", production: "Producción", test: "Pruebas" },
+        kindHint: "Producción y pruebas muestran una línea en el borde superior de cada página.",
         left: "Pestañas a la izquierda", top: "Pestañas arriba", hide: "Ocultar las pestañas", show: "Dejar las pestañas a la vista",
         empty: "Escribe la dirección de tu Odoo.", invalid: "Esa dirección no es válida.",
         insecure_http: "Esa dirección no va cifrada. Usa https://, o localhost para pruebas.",
@@ -78,7 +82,8 @@ function tabElement(tab, state) {
     const element = document.createElement("div");
     element.className = "tab";
     element.dataset.instance = instance?.color;
-    element.title = [title, instance?.name, tab.asleep && text.asleep].filter(Boolean).join("\n");
+    element.dataset.kind = instance?.kind;
+    element.title = [title, instance?.name, kindName(instance), tab.asleep && text.asleep].filter(Boolean).join("\n");
     const active = tab.id === state.active && state.view === "page";
     element.toggleAttribute("data-active", active);
     element.toggleAttribute("data-asleep", tab.asleep);
@@ -105,12 +110,21 @@ function tabElement(tab, state) {
     return element;
 }
 
+/** Nothing for an instance that nobody marked. */
+const kindName = (instance) => (!instance || instance.kind === "unmarked" ? "" : text.kinds[instance.kind]);
+
 function instanceElement(instance, position, all) {
     const element = document.createElement("li");
     element.dataset.instance = instance.color;
     const open = button("open", "", () => invoke("ui_open_tab", { instance: instance.id }));
     const name = document.createElement("strong");
     name.textContent = instance.name;
+    if (kindName(instance)) {
+        const kind = document.createElement("mark");
+        kind.dataset.kind = instance.kind;
+        kind.textContent = kindName(instance);
+        name.append(kind);
+    }
     const address = document.createElement("small");
     address.textContent = new URL(instance.address).host;
     open.append(name, address);
@@ -160,6 +174,13 @@ function editorElement(instance, position, all) {
         field.dataset.instance = color;
         colors.append(field);
     }
+    const kind = labelled(text.kind, document.createElement("select"));
+    kind.field.name = "kind";
+    for (const [value, label] of Object.entries(text.kinds)) kind.field.append(new Option(label, value));
+    kind.field.value = instance.kind;
+    const hint = document.createElement("small");
+    hint.textContent = text.kindHint;
+    kind.label.append(hint);
     const save = button("save", text.save);
     save.type = "submit";
     const move = (offset) => () => {
@@ -172,11 +193,11 @@ function editorElement(instance, position, all) {
     down.disabled = position === all.length - 1;
     const actions = document.createElement("div");
     actions.append(up, down, button("", text.cancel, () => closeEditor(all)), save);
-    form.append(name.label, colors, actions);
+    form.append(name.label, colors, kind.label, actions);
     form.addEventListener("submit", (event) => {
         event.preventDefault();
-        const { name, color } = form.elements;
-        const changes = { name: name.value, color: Number(color.value) };
+        const { name, color, kind } = form.elements;
+        const changes = { name: name.value, color: Number(color.value), kind: kind.value };
         closeEditor(all);
         invoke("ui_change_instance", { instance: instance.id, changes });
     });
@@ -226,9 +247,10 @@ const plain = (string) => string.normalize("NFD").replace(/\p{M}/gu, "").toLower
 /** What the finder offers, best first: open tabs, instances, closed tabs. */
 function findable(state) {
     const item = (id, title, note, run) => {
-        const { name = "", color } = state.instances.find((instance) => instance.id === id) ?? {};
+        const instance = state.instances.find((instance) => instance.id === id);
+        const { name = "", color } = instance ?? {};
         const owner = name === (title || name) ? "" : name;
-        return { color, title: title || name, note: [owner, note].filter(Boolean).join(" · "), run };
+        return { color, title: title || name, note: [owner, kindName(instance), note].filter(Boolean).join(" · "), run };
     };
     const tabs = state.recent.filter((id) => id !== state.active).concat(state.active ?? []);
     return [

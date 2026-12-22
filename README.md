@@ -22,6 +22,9 @@ nobody has used them day to day.
   The people button lists them, to add or remove one.
 - Lets you change the name, the color and the order of your accounts. The color
   stays with its account when you remove another one.
+- Marks an account as production or test. Its pages then show a red or a blue line
+  on the top edge, also while the tabs are hidden, so that you do not take one for
+  the other.
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
   edge of the window. Hidden, nothing of them stays in sight (on Linux, a thin
   edge). They slide in and out. On the left the page makes room for them, so

@@ -55,6 +55,20 @@ pub struct Instance {
     /// write one; [`give_colors`] does.
     #[serde(default)]
     pub color: Option<u8>,
+    #[serde(default)]
+    pub kind: Kind,
+}
+
+/// What a mistake costs there. Each kind but the first one shows in its pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Unmarked,
+    /// The real company.
+    Production,
+    /// A copy to practice on.
+    Test,
 }
 
 /// How many colors the interface has.
@@ -66,6 +80,7 @@ pub const COLORS: u8 = 6;
 pub struct Changes {
     pub name: String,
     pub color: u8,
+    pub kind: Kind,
 }
 
 impl Instance {
@@ -78,12 +93,14 @@ impl Instance {
             sign_in_hosts: BTreeSet::from(["accounts.odoo.com".to_owned()]),
             zoom: Zoom::default(),
             color: None,
+            kind: Kind::default(),
         }
     }
 
     pub fn change(&mut self, changes: &Changes) {
         self.name = name_or_host(&changes.name, &self.address);
         self.color = Some(changes.color % COLORS);
+        self.kind = changes.kind;
     }
 
     pub fn owns(&self, url: &Url) -> bool {
@@ -226,6 +243,7 @@ mod tests {
                            "address": "https://erp.example.com/" }"#;
         let instance: Instance = serde_json::from_str(written).unwrap();
         assert_eq!(instance.zoom, Zoom::default());
+        assert_eq!(instance.kind, Kind::Unmarked);
     }
 
     fn several(count: usize) -> Vec<Instance> {
@@ -255,15 +273,17 @@ mod tests {
     }
 
     #[test]
-    fn changes_the_name_and_the_color() {
+    fn changes_the_name_the_color_and_the_kind() {
         let mut instance = several(1).remove(0);
         let before = instance.clone();
         let changes = |name: &str, color| Changes {
             name: name.into(),
             color,
+            kind: Kind::Production,
         };
         instance.change(&changes("  Sales  ", 4));
         assert_eq!((instance.name.as_str(), instance.color), ("Sales", Some(4)));
+        assert_eq!(instance.kind, Kind::Production);
         instance.change(&changes(" ", 250));
         assert_eq!(instance.name, "erp.example.com");
         assert!(instance.color < Some(COLORS));

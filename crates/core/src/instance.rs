@@ -81,6 +81,8 @@ pub struct Changes {
     pub name: String,
     pub color: u8,
     pub kind: Kind,
+    /// As the person writes them; see [`parse_hosts`].
+    pub sign_in_hosts: String,
 }
 
 impl Instance {
@@ -97,10 +99,13 @@ impl Instance {
         }
     }
 
-    pub fn change(&mut self, changes: &Changes) {
+    /// All of the changes or, with an error, none.
+    pub fn change(&mut self, changes: &Changes) -> Result<(), AddressError> {
+        self.sign_in_hosts = parse_hosts(&changes.sign_in_hosts)?;
         self.name = name_or_host(&changes.name, &self.address);
         self.color = Some(changes.color % COLORS);
         self.kind = changes.kind;
+        Ok(())
     }
 
     pub fn owns(&self, url: &Url) -> bool {
@@ -156,6 +161,32 @@ pub enum AddressError {
     InsecureHttp,
     /// `https://user:password@host` would store a password in our settings.
     HasCredentials,
+    /// A sign-in site that is not the name of one site.
+    InvalidHost,
+}
+
+/// Reads the sites where a tab may go to sign in, apart by commas or spaces.
+/// Someone may paste a whole address; only its host counts. There are no
+/// wildcards: `*.example.com` could let in a page that anyone can publish.
+pub fn parse_hosts(input: &str) -> Result<BTreeSet<String>, AddressError> {
+    let written = input.split([',', ';']).flat_map(str::split_whitespace);
+    written
+        .map(|one| {
+            let url = parse_address(one).map_err(|error| match error {
+                AddressError::Invalid => AddressError::InvalidHost,
+                other => other,
+            })?;
+            match url.host() {
+                // A port would be forgotten, and then never match.
+                Some(Host::Domain(name))
+                    if name.contains('.') && !name.contains('*') && url.port().is_none() =>
+                {
+                    Ok(name.to_owned())
+                }
+                _ => Err(AddressError::InvalidHost),
+            }
+        })
+        .collect()
 }
 
 /// Turns what a person types (`company.odoo.com`, a link copied from the
@@ -280,15 +311,54 @@ mod tests {
             name: name.into(),
             color,
             kind: Kind::Production,
+            sign_in_hosts: "accounts.odoo.com".into(),
         };
-        instance.change(&changes("  Sales  ", 4));
+        instance.change(&changes("  Sales  ", 4)).unwrap();
         assert_eq!((instance.name.as_str(), instance.color), ("Sales", Some(4)));
         assert_eq!(instance.kind, Kind::Production);
-        instance.change(&changes(" ", 250));
+        instance.change(&changes(" ", 250)).unwrap();
         assert_eq!(instance.name, "erp.example.com");
         assert!(instance.color < Some(COLORS));
         // The profile, and with it the session, stays.
-        assert_eq!((instance.id, instance.address), (before.id, before.address));
+        assert_eq!(
+            (instance.id, &instance.address),
+            (before.id, &before.address)
+        );
+
+        let wrong = Changes {
+            sign_in_hosts: "*.example.com".into(),
+            ..changes("Other", 1)
+        };
+        let kept = instance.clone();
+        assert_eq!(instance.change(&wrong), Err(AddressError::InvalidHost));
+        assert_eq!(instance, kept);
+    }
+
+    #[test]
+    fn reads_the_sites_to_sign_in() {
+        let hosts = |input: &str| {
+            parse_hosts(input).map(|hosts| hosts.into_iter().collect::<Vec<_>>().join(" "))
+        };
+        for (input, expected) in [
+            ("", ""),
+            ("Login.MicrosoftOnline.com", "login.microsoftonline.com"),
+            ("b.test, a.test;c.test\n a.test", "a.test b.test c.test"),
+            ("https://company.okta.com/app/x?y=1#z", "company.okta.com"),
+        ] {
+            assert_eq!(hosts(input).as_deref(), Ok(expected), "{input}");
+        }
+        for (input, error) in [
+            ("*.okta.com", AddressError::InvalidHost),
+            ("okta", AddressError::InvalidHost),
+            ("localhost", AddressError::InvalidHost),
+            ("192.168.1.10", AddressError::InvalidHost),
+            ("login.test:8443", AddressError::InvalidHost),
+            ("good.test, <script>", AddressError::InvalidHost),
+            ("http://login.test", AddressError::InsecureHttp),
+            ("https://me:secret@login.test", AddressError::HasCredentials),
+        ] {
+            assert_eq!(hosts(input), Err(error), "{input}");
+        }
     }
 
     #[test]

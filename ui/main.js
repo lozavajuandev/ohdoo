@@ -8,10 +8,13 @@ const TEXT = {
         unread: (count) => `${count} unread`,
         kind: "Environment", kinds: { unmarked: "Unmarked", production: "Production", test: "Test" },
         kindHint: "Production and test show a line on the top edge of every page.",
+        hosts: "Sites to sign in",
+        hostsHint: "Only if you sign in through another site. With Microsoft it is login.microsoftonline.com. Google does not let you sign in from an app like this one.",
         left: "Tabs on the left", top: "Tabs on top", hide: "Hide the tabs", show: "Keep the tabs in sight",
         empty: "Write the address of your Odoo.", invalid: "That address is not valid.",
         insecure_http: "That address is not encrypted. Use https://, or localhost for tests.",
         has_credentials: "Remove the user and password from the address.",
+        invalid_host: "Write the name of each site, such as login.microsoftonline.com.",
         downloads: "Downloads", noDownloads: "Files you save from Odoo appear here until you close the app.",
         running: "Saving…", done: "Show in folder", failed: "Not saved", asleep: "Asleep: loads when you open it",
         developer: {
@@ -37,10 +40,13 @@ const TEXT = {
         unread: (count) => `${count} sin leer`,
         kind: "Entorno", kinds: { unmarked: "Sin marcar", production: "Producción", test: "Pruebas" },
         kindHint: "Producción y pruebas muestran una línea en el borde superior de cada página.",
+        hosts: "Sitios para iniciar sesión",
+        hostsHint: "Solo si inicias sesión a través de otro sitio. Con Microsoft es login.microsoftonline.com. Google no deja iniciar sesión desde una app como esta.",
         left: "Pestañas a la izquierda", top: "Pestañas arriba", hide: "Ocultar las pestañas", show: "Dejar las pestañas a la vista",
         empty: "Escribe la dirección de tu Odoo.", invalid: "Esa dirección no es válida.",
         insecure_http: "Esa dirección no va cifrada. Usa https://, o localhost para pruebas.",
         has_credentials: "Quita el usuario y la contraseña de la dirección.",
+        invalid_host: "Escribe el nombre de cada sitio, como login.microsoftonline.com.",
         downloads: "Descargas", noDownloads: "Los archivos que guardes desde Odoo aparecen aquí hasta que cierres la app.",
         running: "Guardando…", done: "Ver en la carpeta", failed: "No se guardó", asleep: "Dormida: carga cuando la abras",
         developer: {
@@ -186,9 +192,16 @@ function editorElement(instance, position, all) {
     kind.field.name = "kind";
     for (const [value, label] of Object.entries(text.kinds)) kind.field.append(new Option(label, value));
     kind.field.value = instance.kind;
-    const hint = document.createElement("small");
-    hint.textContent = text.kindHint;
-    kind.label.append(hint);
+    const hosts = labelled(text.hosts, document.createElement("input"));
+    Object.assign(hosts.field, { name: "hosts", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    hosts.field.value = instance.sign_in_hosts.join(", ");
+    for (const [{ label }, words] of [[kind, text.kindHint], [hosts, text.hostsHint]]) {
+        const hint = document.createElement("small");
+        hint.textContent = words;
+        label.append(hint);
+    }
+    const error = document.createElement("p");
+    error.role = "alert";
     const save = button("save", text.save);
     save.type = "submit";
     const move = (offset) => () => {
@@ -201,13 +214,23 @@ function editorElement(instance, position, all) {
     down.disabled = position === all.length - 1;
     const actions = document.createElement("div");
     actions.append(up, down, button("", text.cancel, closeEditor), save);
-    form.append(name.label, colors, kind.label, actions);
-    form.addEventListener("submit", (event) => {
+    form.append(name.label, colors, kind.label, hosts.label, error, actions);
+    form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const { name, color, kind } = form.elements;
-        const changes = { name: name.value, color: Number(color.value), kind: kind.value };
-        closeEditor();
-        invoke("ui_change_instance", { instance: instance.id, changes });
+        const { name, color, kind, hosts } = form.elements;
+        const changes = {
+            name: name.value,
+            color: Number(color.value),
+            kind: kind.value,
+            sign_in_hosts: hosts.value,
+        };
+        try {
+            await invoke("ui_change_instance", { instance: instance.id, changes });
+            closeEditor();
+        } catch (code) {
+            error.textContent = text[code] ?? code;
+            hosts.focus();
+        }
     });
     form.addEventListener("keydown", (event) => {
         if (event.key !== "Escape" || event.isComposing) return;

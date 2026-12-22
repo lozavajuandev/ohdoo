@@ -3,7 +3,7 @@
 //! thread deadlocks on Windows.
 
 use client_core::{
-    Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address,
+    AddressError, Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -24,15 +24,17 @@ pub async fn ui_state(app: AppHandle) -> Snapshot {
     app.state::<Shell>().snapshot()
 }
 
-/// The error is a code such as `insecure_http`; the interface translates it.
+/// A code such as `insecure_http`; the interface translates it.
+fn code(error: AddressError) -> String {
+    serde_json::to_value(error)
+        .ok()
+        .and_then(|code| code.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub async fn ui_add_instance(app: AppHandle, name: String, address: String) -> Reply {
-    let address = parse_address(&address).map_err(|error| {
-        serde_json::to_value(error)
-            .ok()
-            .and_then(|code| code.as_str().map(str::to_owned))
-            .unwrap_or_default()
-    })?;
+    let address = parse_address(&address).map_err(code)?;
     let instance = Instance::new(&name, address);
     let (id, url) = (instance.id, instance.address.clone());
     shell::add_instance(&app, instance).map_err(text)?;
@@ -47,7 +49,8 @@ pub async fn ui_remove_instance(app: AppHandle, instance: InstanceId) -> Reply {
 
 #[tauri::command]
 pub async fn ui_change_instance(app: AppHandle, instance: InstanceId, changes: Changes) -> Reply {
-    shell::change_instance(&app, instance, &changes).map_err(text)
+    let changed = shell::change_instance(&app, instance, &changes).map_err(text)?;
+    changed.map_err(code)
 }
 
 #[tauri::command]

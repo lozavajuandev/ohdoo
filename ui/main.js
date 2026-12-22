@@ -2,7 +2,7 @@ const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
 
 const TEXT = {
     en: {
-        instances: "Instances", add: "Add an instance", address: "Address", name: "Name (optional)",
+        instances: "Instances", manage: "Instances: open, add or remove", add: "Add an instance", address: "Address", name: "Name (optional)",
         connect: "Connect", newTab: "New tab", close: "Close tab", remove: "Remove", sure: "Remove and sign out?",
         left: "Tabs on the left", top: "Tabs on top", hide: "Hide the tabs", show: "Keep the tabs in sight",
         empty: "Write the address of your Odoo.", invalid: "That address is not valid.",
@@ -25,7 +25,7 @@ const TEXT = {
         },
     },
     es: {
-        instances: "Instancias", add: "Agregar una instancia", address: "Dirección", name: "Nombre (opcional)",
+        instances: "Instancias", manage: "Instancias: abrir, agregar o quitar", add: "Agregar una instancia", address: "Dirección", name: "Nombre (opcional)",
         connect: "Conectar", newTab: "Nueva pestaña", close: "Cerrar pestaña", remove: "Quitar", sure: "¿Quitar y cerrar sesión?",
         left: "Pestañas a la izquierda", top: "Pestañas arriba", hide: "Ocultar las pestañas", show: "Dejar las pestañas a la vista",
         empty: "Escribe la dirección de tu Odoo.", invalid: "Esa dirección no es válida.",
@@ -333,6 +333,7 @@ $("#tabs").addEventListener("wheel", (event) => {
 }, { passive: true });
 
 describe($("#new"), text.newTab);
+describe($("#accounts"), text.manage);
 describe($("#saved"), text.downloads);
 describe($("#find"), text.find);
 $("#finder input").placeholder = $("#finder input").ariaLabel = text.find;
@@ -387,7 +388,13 @@ async function toggle(view) {
     const { view: shown, tabs } = await invoke("ui_state");
     invoke("ui_show", { view: shown === view && tabs.length ? "page" : view });
 }
-$("#new").addEventListener("click", () => toggle("instances"));
+$("#accounts").addEventListener("click", () => toggle("instances"));
+// With one instance the tab opens there; with more, the app asks which.
+$("#new").addEventListener("click", async () => {
+    const { view, tabs } = await invoke("ui_state");
+    if (view === "instances" && tabs.length) invoke("ui_show", { view: "page" });
+    else invoke("shortcut", { action: "new-tab" });
+});
 
 $("#add").addEventListener("submit", async (event) => {
     event.preventDefault();

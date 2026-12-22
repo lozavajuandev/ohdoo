@@ -70,6 +70,15 @@ impl Instance {
     }
 }
 
+/// Where a new tab opens without asking: the only instance, if there is one.
+/// With two or more, even two people on one database, the person chooses.
+pub fn for_new_tab(instances: &[Instance]) -> Option<&Instance> {
+    match instances {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AddressError {
@@ -167,6 +176,23 @@ mod tests {
         let b = Instance::new("", address);
         assert_ne!(a.id.as_bytes(), b.id.as_bytes());
         assert_eq!(b.name, "erp.example.com");
+    }
+
+    #[test]
+    fn a_new_tab_asks_only_when_there_is_a_choice() {
+        let instance = |name, address| Instance::new(name, parse_address(address).unwrap());
+        assert_eq!(for_new_tab(&[]), None);
+        let only = [instance("Sales", "erp.example.com")];
+        assert_eq!(for_new_tab(&only), Some(&only[0]));
+        // Two people on one database, and two databases: the person chooses.
+        let four = [
+            instance("Ana", "erp.example.com"),
+            instance("Luis", "erp.example.com"),
+            instance("Test", "test.example.com"),
+            instance("Demo", "demo.odoo.com"),
+        ];
+        assert_eq!(for_new_tab(&four[..2]), None);
+        assert_eq!(for_new_tab(&four), None);
     }
 
     #[test]

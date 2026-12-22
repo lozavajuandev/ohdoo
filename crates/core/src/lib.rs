@@ -11,7 +11,7 @@ pub mod navigation;
 pub mod tabs;
 
 pub use debug::DeveloperMode;
-pub use instance::{AddressError, Instance, InstanceId, parse_address};
+pub use instance::{AddressError, Instance, InstanceId, for_new_tab, parse_address};
 pub use layout::{Area, Cover, Preferences, TabsSide, arrange};
 pub use limit::RateLimiter;
 pub use link::{SCHEME, has_credentials, is_web_link, linked_page, other_browser};

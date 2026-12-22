@@ -20,6 +20,8 @@ nobody has used them day to day.
 - Opens a new tab in your instance without asking when you have only one. With
   several, such as two people on one database or two databases, it asks which.
   The people button lists them, to add or remove one.
+- Lets you change the name, the color and the order of your accounts. The color
+  stays with its account when you remove another one.
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
   edge of the window. Hidden, nothing of them stays in sight (on Linux, a thin
   edge). They slide in and out. On the left the page makes room for them, so

@@ -8,9 +8,10 @@ use std::{
 };
 
 use client_core::{
-    Area, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId, Preferences,
-    RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom, arrange, decide, for_new_tab,
-    glide, has_credentials, is_openable_externally, is_web_link, linked_page, wants_tabs,
+    Area, Changes, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId,
+    Preferences, RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom, arrange, decide,
+    for_new_tab, give_colors, glide, has_credentials, is_openable_externally, is_web_link,
+    linked_page, move_instance, wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -273,7 +274,8 @@ fn tab_label(tab: &Tab) -> String {
 
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
     let folder = app.path().app_config_dir()?;
-    let instances: Vec<Instance> = store::load(&folder.join("instances.json"))?;
+    let mut instances: Vec<Instance> = store::load(&folder.join("instances.json"))?;
+    give_colors(&mut instances);
     // Damaged preferences are not worth refusing to start.
     let preferences = store::load(&folder.join("preferences.json")).unwrap_or_default();
     for instance in &instances {
@@ -616,8 +618,34 @@ pub fn add_instance(app: &AppHandle, instance: Instance) -> tauri::Result<()> {
     let shell = app.state::<Shell>();
     let mut state = shell.lock();
     state.instances.push(instance);
+    give_colors(&mut state.instances);
     shell.save_instances(&state)?;
     drop(state);
+    changed(app);
+    Ok(())
+}
+
+pub fn change_instance(app: &AppHandle, id: InstanceId, changes: &Changes) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    {
+        let mut state = shell.lock();
+        let Some(instance) = state.instances.iter_mut().find(|one| one.id == id) else {
+            return Ok(());
+        };
+        instance.change(changes);
+        shell.save_instances(&state)?;
+    }
+    changed(app);
+    Ok(())
+}
+
+pub fn reorder_instance(app: &AppHandle, id: InstanceId, position: usize) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    {
+        let mut state = shell.lock();
+        move_instance(&mut state.instances, id, position);
+        shell.save_instances(&state)?;
+    }
     changed(app);
     Ok(())
 }

@@ -4,6 +4,7 @@ const TEXT = {
     en: {
         instances: "Instances", manage: "Instances: open, add or remove", add: "Add an instance", address: "Address", name: "Name (optional)",
         connect: "Connect", newTab: "New tab", close: "Close tab", remove: "Remove", sure: "Remove and sign out?",
+        edit: "Edit", save: "Save", cancel: "Cancel", rename: "Name", color: "Color", up: "Move up", down: "Move down",
         left: "Tabs on the left", top: "Tabs on top", hide: "Hide the tabs", show: "Keep the tabs in sight",
         empty: "Write the address of your Odoo.", invalid: "That address is not valid.",
         insecure_http: "That address is not encrypted. Use https://, or localhost for tests.",
@@ -29,6 +30,7 @@ const TEXT = {
     es: {
         instances: "Instancias", manage: "Instancias: abrir, agregar o quitar", add: "Agregar una instancia", address: "Dirección", name: "Nombre (opcional)",
         connect: "Conectar", newTab: "Nueva pestaña", close: "Cerrar pestaña", remove: "Quitar", sure: "¿Quitar y cerrar sesión?",
+        edit: "Editar", save: "Guardar", cancel: "Cancelar", rename: "Nombre", color: "Color", up: "Subir", down: "Bajar",
         left: "Pestañas a la izquierda", top: "Pestañas arriba", hide: "Ocultar las pestañas", show: "Dejar las pestañas a la vista",
         empty: "Escribe la dirección de tu Odoo.", invalid: "Esa dirección no es válida.",
         insecure_http: "Esa dirección no va cifrada. Usa https://, o localhost para pruebas.",
@@ -66,19 +68,16 @@ function button(className, label, onClick) {
     element.type = "button";
     element.className = className;
     element.textContent = label;
-    element.addEventListener("click", () => onClick(element));
+    if (onClick) element.addEventListener("click", () => onClick(element));
     return element;
 }
 
-const COLORS = 6;
-
 function tabElement(tab, state) {
-    const position = state.instances.findIndex(({ id }) => id === tab.instance);
-    const instance = state.instances[position];
+    const instance = state.instances.find(({ id }) => id === tab.instance);
     const title = tab.title || instance?.name || tab.url;
     const element = document.createElement("div");
     element.className = "tab";
-    element.dataset.instance = position % COLORS;
+    element.dataset.instance = instance?.color;
     element.title = [title, instance?.name, tab.asleep && text.asleep].filter(Boolean).join("\n");
     const active = tab.id === state.active && state.view === "page";
     element.toggleAttribute("data-active", active);
@@ -106,9 +105,9 @@ function tabElement(tab, state) {
     return element;
 }
 
-function instanceElement(instance, position) {
+function instanceElement(instance, position, all) {
     const element = document.createElement("li");
-    element.dataset.instance = position % COLORS;
+    element.dataset.instance = instance.color;
     const open = button("open", "", () => invoke("ui_open_tab", { instance: instance.id }));
     const name = document.createElement("strong");
     name.textContent = instance.name;
@@ -128,8 +127,82 @@ function instanceElement(instance, position) {
         delete remove.dataset.sure;
         remove.textContent = text.remove;
     });
-    element.append(open, remove);
+    const edit = button("remove", text.edit, () => {
+        editing = editing?.id === instance.id ? null : { id: instance.id, form: editorElement(instance, position, all) };
+        drawInstances(all);
+        editing?.form.elements.name.select();
+    });
+    edit.ariaExpanded = String(editing?.id === instance.id);
+    element.append(open, edit, remove);
+    if (editing?.id === instance.id) element.append(editing.form);
     return element;
+}
+
+const COLORS = 6;
+/** The instance whose form is open. */
+let editing = null;
+function editorElement(instance, position, all) {
+    const form = document.createElement("form");
+    form.className = "edit";
+    const name = labelled(text.rename, document.createElement("input"));
+    name.field.name = "name";
+    name.field.maxLength = 60;
+    name.field.autocomplete = "off";
+    name.field.value = instance.name;
+    const colors = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = text.color;
+    colors.append(legend);
+    for (let color = 0; color < COLORS; color += 1) {
+        const field = document.createElement("input");
+        Object.assign(field, { type: "radio", name: "color", value: color, checked: color === instance.color });
+        field.ariaLabel = `${text.color} ${color + 1}`;
+        field.dataset.instance = color;
+        colors.append(field);
+    }
+    const save = button("save", text.save);
+    save.type = "submit";
+    const move = (offset) => () => {
+        editing = null;
+        invoke("ui_move_instance", { instance: instance.id, position: position + offset });
+    };
+    const up = button("", text.up, move(-1));
+    up.disabled = position === 0;
+    const down = button("", text.down, move(1));
+    down.disabled = position === all.length - 1;
+    const actions = document.createElement("div");
+    actions.append(up, down, button("", text.cancel, () => closeEditor(all)), save);
+    form.append(name.label, colors, actions);
+    form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const { name, color } = form.elements;
+        const changes = { name: name.value, color: Number(color.value) };
+        closeEditor(all);
+        invoke("ui_change_instance", { instance: instance.id, changes });
+    });
+    form.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || event.isComposing) return;
+        event.stopPropagation();
+        closeEditor(all);
+    });
+    return form;
+}
+
+function closeEditor(instances) {
+    editing = null;
+    drawInstances(instances);
+}
+
+function drawInstances(instances) {
+    $("#instances").replaceChildren(...instances.map(instanceElement));
+}
+
+function labelled(name, field) {
+    const label = document.createElement("label");
+    const title = document.createElement("span");
+    title.textContent = name;
+    label.append(title, field);
+    return { label, field };
 }
 
 function downloadElement(download) {
@@ -152,12 +225,10 @@ const plain = (string) => string.normalize("NFD").replace(/\p{M}/gu, "").toLower
 
 /** What the finder offers, best first: open tabs, instances, closed tabs. */
 function findable(state) {
-    const place = (id) => state.instances.findIndex((instance) => instance.id === id);
-    const item = (instance, title, note, run) => {
-        const position = place(instance);
-        const name = state.instances[position]?.name ?? "";
+    const item = (id, title, note, run) => {
+        const { name = "", color } = state.instances.find((instance) => instance.id === id) ?? {};
         const owner = name === (title || name) ? "" : name;
-        return { color: position % COLORS, title: title || name, note: [owner, note].filter(Boolean).join(" · "), run };
+        return { color, title: title || name, note: [owner, note].filter(Boolean).join(" · "), run };
     };
     const tabs = state.recent.filter((id) => id !== state.active).concat(state.active ?? []);
     return [
@@ -262,7 +333,9 @@ function draw(state) {
     const instances = JSON.stringify(state.instances);
     if (instances !== drawnInstances) {
         drawnInstances = instances;
-        $("#instances").replaceChildren(...state.instances.map(instanceElement));
+        // Someone may be writing in the form, and what changed can be the zoom.
+        if (!state.instances.some(({ id }) => id === editing?.id)) editing = null;
+        drawInstances(state.instances);
     }
 }
 

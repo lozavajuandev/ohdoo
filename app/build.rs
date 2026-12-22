@@ -5,6 +5,8 @@ fn main() {
         "ui_state",
         "ui_add_instance",
         "ui_remove_instance",
+        "ui_change_instance",
+        "ui_move_instance",
         "ui_open_tab",
         "ui_activate_tab",
         "ui_close_tab",

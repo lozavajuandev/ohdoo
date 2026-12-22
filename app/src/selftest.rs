@@ -386,6 +386,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         finding(app, first, &home)
     });
     a3.activate()?;
+    report.add("an instance gets another name, color and place", {
+        editing(app, second, &b2)
+    });
+    a3.activate()?;
     #[cfg(target_os = "macos")]
     report.add("the menu speaks the language of the interface", {
         menu_language(app, &a3)
@@ -403,6 +407,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
             "const calls = [
                 ['ui_state', {}],
                 ['ui_add_instance', { name: 'x', address: 'x.test' }],
+                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0 } }],
                 ['ui_find_in_page', { text: 'x', step: 0 }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
                 ['plugin:opener|open_url', { url: 'https://x.test' }],
@@ -717,6 +722,53 @@ fn menu_key(app: &AppHandle, _key: &'static str, _shift: bool, _action: &str) ->
     }
     #[cfg(not(target_os = "macos"))]
     crate::actions::by_name(app, _action).map_err(text)
+}
+
+/// With the form that a person uses. The session of the instance stays.
+fn editing(app: &AppHandle, instance: InstanceId, page: &Page) -> Outcome {
+    let shell = app.state::<Shell>();
+    let interface = Page {
+        app: app.clone(),
+        tab: page.tab,
+        webview: app.get_webview(shell::UI).ok_or("no interface")?,
+    };
+    let place = || {
+        let instances = shell.snapshot().instances;
+        instances.iter().position(|one| one.id == instance)
+    };
+    let at = place().ok_or("no instance")?;
+    let in_row = |script: &str| {
+        interface.js(&format!(
+            "{{ const row = document.querySelectorAll('#instances > li')[{at}]; {script}; 0 }}"
+        ))
+    };
+    shell::show(app, View::Instances).map_err(text)?;
+    wait("the list", || {
+        (interface
+            .js("document.querySelectorAll('#instances > li').length")
+            .ok()?
+            == shell.snapshot().instances.len())
+        .then_some(())
+    })?;
+    in_row("row.querySelector('.remove').click()")?;
+    in_row(&format!(
+        "const form = row.querySelector('form'); form.elements.name.value = '{PREFIX}renamed';
+         form.elements.color.value = '5'; form.requestSubmit()"
+    ))?;
+    wait("the change", || {
+        let changed = shell.instance(instance)?;
+        (changed.name == format!("{PREFIX}renamed") && changed.color == Some(5)).then_some(())
+    })?;
+    wait("the form to close", || {
+        let closed = interface.js("document.querySelector('#instances form') === null");
+        (closed == Ok(true.into())).then_some(())
+    })?;
+    page.run("return (await fetch('/whoami')).text()")
+        .and_then(|user| same(user, "user=bob".into()))?;
+
+    in_row("row.querySelector('.remove').click()")?;
+    in_row("row.querySelector('form > div > button').click()")?;
+    wait("the new place", || (place() == Some(at - 1)).then_some(()))
 }
 
 #[cfg(target_os = "macos")]

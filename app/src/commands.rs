@@ -2,7 +2,9 @@
 //! `ui` webview only. They are async because creating a webview from the main
 //! thread deadlocks on Windows.
 
-use client_core::{DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address};
+use client_core::{
+    Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address,
+};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -41,6 +43,16 @@ pub async fn ui_add_instance(app: AppHandle, name: String, address: String) -> R
 #[tauri::command]
 pub async fn ui_remove_instance(app: AppHandle, instance: InstanceId) -> Reply {
     shell::remove_instance(&app, instance).await.map_err(text)
+}
+
+#[tauri::command]
+pub async fn ui_change_instance(app: AppHandle, instance: InstanceId, changes: Changes) -> Reply {
+    shell::change_instance(&app, instance, &changes).map_err(text)
+}
+
+#[tauri::command]
+pub async fn ui_move_instance(app: AppHandle, instance: InstanceId, position: usize) -> Reply {
+    shell::reorder_instance(&app, instance, position).map_err(text)
 }
 
 #[tauri::command]

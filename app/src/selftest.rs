@@ -212,14 +212,31 @@ impl Page {
         shell::activate_tab(&self.app, self.tab).map_err(text)
     }
 
+    /// As a click in the page does, which nobody tells the app about.
+    fn give_keyboard(&self) {
+        let _ = self.webview.window().set_focus();
+        let _ = self.webview.set_focus();
+    }
+
+    /// Goes to a page in sight, which makes its tab the active one.
+    fn go_to(&self) -> Outcome {
+        wait("the page with the keyboard to be the active one", || {
+            if self.app.state::<Shell>().snapshot().active == Some(self.tab) {
+                return Some(());
+            }
+            self.give_keyboard();
+            thread::sleep(Duration::from_millis(250));
+            None
+        })
+    }
+
     #[cfg(not(target_os = "macos"))]
     fn take_keyboard(&self) -> Outcome {
         wait("the page to have the keyboard", || {
             if self.js("document.hasFocus()") == Ok(Value::Bool(true)) {
                 return Some(());
             }
-            let _ = self.webview.window().set_focus();
-            let _ = self.webview.set_focus();
+            self.give_keyboard();
             thread::sleep(Duration::from_millis(250));
             None
         })
@@ -548,6 +565,16 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         "idle tabs sleep, except the needed ones",
         sleeping(app, &a2),
     );
+    report.add(
+        "two tabs show side by side, and the one in use is the active one",
+        { side_by_side(app, first, second, &home) },
+    );
+    report.add(
+        "going to the page at the side makes its tab the active one",
+        { side_with_the_keyboard(app, first, second, &home) },
+    );
+    // Those two put the other tabs to sleep, and with them their pages.
+    let a3 = Page::open(app, first, &format!("{home}/"))?;
     #[cfg(target_os = "macos")]
     report.add("closing the window keeps the app and its pages", {
         closing_the_window(app, &a3)
@@ -917,6 +944,136 @@ fn favorites(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
     choose("querySelector('.close').click()")?;
     wait("it to go", || own().is_empty().then_some(()))?;
     shell::close_tab(app, opened).map_err(text)
+}
+
+fn side_by_side(app: &AppHandle, first: InstanceId, second: InstanceId, home: &str) -> Outcome {
+    use crate::tab_menu::{Entry, run};
+    let shell = app.state::<Shell>();
+    let window = app.get_window(shell::WINDOW).ok_or("no window")?;
+    let third = Page::open(app, first, &format!("{home}/third"))?;
+    let right = Page::open(app, second, &format!("{home}/right"))?;
+    let left = Page::open(app, first, &format!("{home}/left"))?;
+    let fits = |expected: &[&Page]| -> Outcome {
+        let snapshot = shell.snapshot();
+        let (_, area) = shell::areas(&window, &snapshot).map_err(text)?;
+        let panes = shell::panes(&snapshot, area);
+        same(
+            panes.iter().map(|(tab, _)| *tab).collect::<Vec<_>>(),
+            expected.iter().map(|page| page.tab).collect(),
+        )?;
+        for (page, (_, area)) in expected.iter().zip(panes) {
+            let mut seen = Value::Null;
+            wait("the page to fit", || {
+                seen = page.js("[innerWidth, document.visibilityState]").ok()?;
+                ((seen[0].as_f64()? - area.width).abs() <= 1.5).then_some(())
+            })
+            .map_err(|error| format!("{error}: {seen}, expected {area:?}"))?;
+        }
+        Ok(())
+    };
+
+    fits(&[&left])?;
+    tauri::async_runtime::block_on(run(app, Entry::Beside, right.tab)).map_err(text)?;
+    fits(&[&left, &right])?;
+    same(shell.snapshot().active, Some(left.tab))?;
+    picture(app, "side-by-side")?;
+
+    // The page says that it has the keyboard, and one out of sight says it in vain.
+    right.go_to()?;
+    third.js("dispatchEvent(new Event('focus')); 0")?;
+    thread::sleep(Duration::from_millis(300));
+    same(shell.snapshot().active, Some(right.tab))?;
+    fits(&[&left, &right])?;
+
+    // The field to find a text goes with its page, and the hidden tabs with it.
+    let before = shell.snapshot().preferences;
+    let hidden = client_core::Preferences {
+        tabs_hidden: true,
+        ..before
+    };
+    shell::set_preferences(app, hidden, false).map_err(text)?;
+    shell::find_in_page(app).map_err(text)?;
+    let ui = app.get_webview(shell::UI).ok_or("no interface")?;
+    let strip_is_in_sight = |expected: bool| {
+        wait("the tabs to come or go", || {
+            let bounds = ui.bounds().ok()?;
+            let scale = window.scale_factor().ok()?;
+            let top = bounds.position.to_logical::<f64>(scale).y;
+            ((top > -20.0) == expected).then_some(())
+        })
+    };
+    strip_is_in_sight(true)?;
+    left.go_to()?;
+    strip_is_in_sight(false)?;
+    same(shell.snapshot().finding, None)?;
+    shell::set_preferences(app, before, false).map_err(text)?;
+    right.activate()?;
+
+    // Neither of them sleeps, and they come back together.
+    rest_now(app);
+    let now = awake(app);
+    same(
+        [left.tab, right.tab].map(|tab| now.contains(&tab)),
+        [true; 2],
+    )?;
+    third.activate()?;
+    same(shell.snapshot().in_sight, vec![third.tab])?;
+    left.activate()?;
+    fits(&[&left, &right])?;
+    menu_key(app, "L", true, "side-by-side")?;
+    wait("one alone", || {
+        (shell.snapshot().in_sight == [left.tab]).then_some(())
+    })?;
+    fits(&[&left])?;
+    shell::show_beside(app, right.tab).map_err(text)?;
+    shell::close_tab(app, left.tab).map_err(text)?;
+    same(shell.snapshot().active, Some(right.tab))?;
+    fits(&[&right])?;
+    shell::close_tabs(app, &[right.tab, third.tab]).map_err(text)
+}
+
+fn side_with_the_keyboard(
+    app: &AppHandle,
+    first: InstanceId,
+    second: InstanceId,
+    home: &str,
+) -> Outcome {
+    let shell = app.state::<Shell>();
+    let right = Page::open(app, second, &format!("{home}/right"))?;
+    let left = Page::open(app, first, &format!("{home}/left"))?;
+    shell::show_beside(app, right.tab).map_err(text)?;
+    right.go_to()?;
+
+    // The other one is busy while the person passes through it, from before or
+    // from then on, and says it too late.
+    for busy in [
+        "setTimeout(work)",
+        "addEventListener('focus', work, { once: true })",
+    ] {
+        left.js(&format!(
+            "{{ const work = () => {{ const end = Date.now() + 700; while (Date.now() < end); }};
+                {busy}; 0 }}"
+        ))?;
+        thread::sleep(Duration::from_millis(50));
+        left.give_keyboard();
+        thread::sleep(Duration::from_millis(100));
+        right.give_keyboard();
+        left.js("0")?;
+        thread::sleep(Duration::from_millis(300));
+        same(shell.snapshot().active, Some(right.tab))
+            .map_err(|error| format!("{busy}: {error}"))?;
+    }
+
+    // The keyboard comes back to where it was, which can be a part of the page.
+    left.go_to()?;
+    left.run(
+        "const part = document.createElement('iframe'); part.src = '/part';
+         const loaded = new Promise((done) => (part.onload = done));
+         document.body.append(part); await loaded; part.contentWindow.focus()",
+    )?;
+    right.go_to()?;
+    left.go_to()?;
+    shell::close_tabs(app, &[right.tab, left.tab]).map_err(text)
 }
 
 fn marking(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> Outcome {

@@ -26,6 +26,7 @@
         "Ctrl+Shift+D": "developer-mode",
         "Ctrl+Shift+S": "hide-tabs",
         "Ctrl+Shift+E": "move-tabs",
+        "Ctrl+Shift+L": "side-by-side",
         "Ctrl+Shift+PageUp": "tab-back",
         "Ctrl+Shift+PageDown": "tab-forward",
         "Ctrl+J": "downloads",

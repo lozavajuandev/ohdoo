@@ -76,6 +76,9 @@ pub fn plain_title(title: &str) -> &str {
 pub struct Session {
     pub tabs: Vec<SavedTab>,
     pub active: usize,
+    /// The places of the two that were side by side.
+    #[serde(default)]
+    pub pair: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +97,9 @@ const REMEMBERED_CLOSED_TABS: usize = 20;
 pub struct Tabs {
     list: Vec<Tab>,
     active: Option<TabId>,
+    /// Two tabs that show side by side whenever one of them is active, the one on
+    /// the left first.
+    pair: Option<(TabId, TabId)>,
     closed: Vec<SavedTab>,
     last_id: u32,
 }
@@ -105,6 +111,40 @@ impl Tabs {
 
     pub fn active(&self) -> Option<TabId> {
         self.active
+    }
+
+    /// The tabs whose page shows, from left to right.
+    pub fn in_sight(&self) -> Vec<TabId> {
+        match (self.active, self.pair) {
+            (Some(active), Some((left, right))) if active == left || active == right => {
+                vec![left, right]
+            }
+            (active, _) => active.into_iter().collect(),
+        }
+    }
+
+    pub fn is_paired(&self, id: TabId) -> bool {
+        self.pair
+            .is_some_and(|(left, right)| id == left || id == right)
+    }
+
+    /// Shows a tab on the right of the active one. There is one pair at a time.
+    pub fn pair_with_active(&mut self, id: TabId) {
+        if let Some(active) = self.active.filter(|active| *active != id)
+            && self.position(id).is_some()
+        {
+            self.pair = Some((active, id));
+        }
+    }
+
+    pub fn separate(&mut self) {
+        // The one that goes out of sight has just been looked at.
+        for id in self.in_sight() {
+            if let Some(tab) = self.get_mut(id) {
+                tab.left = Instant::now();
+            }
+        }
+        self.pair = None;
     }
 
     pub fn get(&self, id: TabId) -> Option<&Tab> {
@@ -150,6 +190,9 @@ impl Tabs {
         Session {
             tabs: self.list.iter().map(Tab::saved).collect(),
             active: active.unwrap_or_default(),
+            pair: self
+                .pair
+                .and_then(|(left, right)| Some((self.position(left)?, self.position(right)?))),
         }
     }
 
@@ -158,6 +201,7 @@ impl Tabs {
     /// A tab that is already open, from a link that started the app, stays active.
     pub fn restore(&mut self, session: Session, instances: &[Instance]) {
         let busy = self.active.is_some();
+        let mut restored = BTreeMap::new();
         for (position, saved) in session.tabs.into_iter().enumerate() {
             let known = instances
                 .iter()
@@ -168,6 +212,7 @@ impl Tabs {
             let mut tab = self.create(saved.instance, saved.url);
             tab.title = saved.title;
             tab.pinned = saved.pinned;
+            restored.insert(position, tab.id);
             if self.active.is_none() || (position == session.active && !busy) {
                 self.active = Some(tab.id);
             }
@@ -178,6 +223,10 @@ impl Tabs {
             };
             self.list.insert(at, tab);
         }
+        self.pair = session.pair.and_then(|(left, right)| {
+            let pair = (*restored.get(&left)?, *restored.get(&right)?);
+            (pair.0 != pair.1).then_some(pair)
+        });
     }
 
     /// How many pinned tabs there are, which is also where the rest begin.
@@ -212,7 +261,7 @@ impl Tabs {
             return Rest::Asleep;
         }
         if self.active != Some(id) {
-            return if self.can_sleep(id) {
+            return if self.has_company(id) {
                 Rest::Free(None)
             } else {
                 Rest::Needed
@@ -260,15 +309,17 @@ impl Tabs {
         Some(tab.clone())
     }
 
-    /// Messages arrive through an open page, so every instance keeps one awake.
     fn can_sleep(&self, id: TabId) -> bool {
+        !self.in_sight().contains(&id) && self.has_company(id)
+    }
+
+    /// Messages arrive through an open page, so every instance keeps one awake.
+    fn has_company(&self, id: TabId) -> bool {
         let Some(tab) = self.get(id) else {
             return false;
         };
         let mut others = self.list.iter().filter(|other| other.id != id);
-        !tab.asleep
-            && self.active != Some(id)
-            && others.any(|other| other.instance == tab.instance && !other.asleep)
+        !tab.asleep && others.any(|other| other.instance == tab.instance && !other.asleep)
     }
 
     /// The tabs nobody has looked at for a while, the most forgotten first.
@@ -327,23 +378,27 @@ impl Tabs {
         if self.position(id).is_none() {
             return false;
         }
-        let before = self.active.replace(id);
-        if let Some(tab) = before.and_then(|before| self.get_mut(before)) {
-            tab.left = Instant::now();
+        for before in self.in_sight() {
+            if let Some(tab) = self.get_mut(before) {
+                tab.left = Instant::now();
+            }
         }
+        self.active = Some(id);
         true
     }
 
-    /// Closing the active tab activates the one that takes its place.
+    /// Closing the active tab activates the one at its side or, without one, the
+    /// one that takes its place.
     pub fn close(&mut self, id: TabId) -> Option<Tab> {
         let at = self.position(id)?;
+        let beside = self.in_sight().into_iter().find(|other| *other != id);
+        if self.is_paired(id) {
+            self.pair = None;
+        }
         let tab = self.list.remove(at);
         if self.active == Some(id) {
-            self.active = self
-                .list
-                .get(at)
-                .or_else(|| self.list.last())
-                .map(|tab| tab.id);
+            let next = self.list.get(at).or_else(|| self.list.last());
+            self.active = beside.or(next.map(|tab| tab.id));
         }
         self.closed.push(tab.saved());
         if self.closed.len() > REMEMBERED_CLOSED_TABS {
@@ -569,6 +624,78 @@ mod tests {
         without.restore(before.session(), &instances[1..]);
         assert_eq!(without.list().len(), 1);
         assert_eq!(without.active(), Some(without.list()[0].id));
+    }
+
+    #[test]
+    fn a_pair_shows_whenever_one_of_the_two_is_active() {
+        let (mut tabs, ids) = tabs(4);
+        tabs.activate(ids[2]);
+        tabs.pair_with_active(ids[2]);
+        assert_eq!(tabs.in_sight(), [ids[2]]);
+        tabs.pair_with_active(ids[0]);
+        assert_eq!(tabs.in_sight(), [ids[2], ids[0]]);
+        assert_eq!(tabs.active(), Some(ids[2]));
+        // The sides stay put.
+        tabs.activate(ids[0]);
+        assert_eq!(tabs.in_sight(), [ids[2], ids[0]]);
+        tabs.activate(ids[1]);
+        assert_eq!(tabs.in_sight(), [ids[1]]);
+        tabs.activate(ids[2]);
+        assert_eq!(tabs.in_sight().len(), 2);
+        // Closing one leaves the other, not the next in the list.
+        tabs.close(ids[2]);
+        assert_eq!(
+            (tabs.active(), tabs.in_sight()),
+            (Some(ids[0]), vec![ids[0]])
+        );
+        tabs.pair_with_active(ids[3]);
+        tabs.separate();
+        assert_eq!(tabs.in_sight(), [ids[0]]);
+        assert!(!tabs.is_paired(ids[3]));
+    }
+
+    #[test]
+    fn neither_of_a_pair_sleeps_while_it_shows() {
+        let (mut tabs, ids) = tabs(3);
+        tabs.activate(ids[0]);
+        tabs.pair_with_active(ids[1]);
+        let later = Instant::now() + Duration::from_secs(3600);
+        assert_eq!(tabs.idle(later, Duration::from_secs(900)), [ids[2]]);
+        assert!(tabs.sleep(ids[1]).is_none());
+        // The person can still send it to sleep, and then it leaves the pair.
+        assert_eq!(tabs.rest(ids[1]), Rest::Free(None));
+        tabs.separate();
+        assert!(tabs.sleep(ids[1]).is_some());
+    }
+
+    #[test]
+    fn a_pair_comes_back_with_the_session() {
+        let instance = Instance::new("x", Url::parse("https://erp.example.com").unwrap());
+        let mut before = Tabs::default();
+        let ids: Vec<_> = (0..3)
+            .map(|i| {
+                before.open(
+                    instance.id,
+                    instance.address.join(&format!("/{i}")).unwrap(),
+                )
+            })
+            .collect();
+        before.activate(ids[2]);
+        before.pair_with_active(ids[0]);
+        let session = before.session();
+        let paths = |session: Session| {
+            let mut tabs = Tabs::default();
+            tabs.restore(session, std::slice::from_ref(&instance));
+            let path = |id: TabId| tabs.get(id).unwrap().url.path().to_owned();
+            tabs.in_sight().into_iter().map(path).collect::<Vec<_>>()
+        };
+        assert_eq!(paths(session.clone()), ["/2", "/0"]);
+        let edited = |pair| Session {
+            pair: Some(pair),
+            ..session.clone()
+        };
+        assert_eq!(paths(edited((2, 9))), ["/2"]);
+        assert_eq!(paths(edited((2, 2))), ["/2"]);
     }
 
     #[test]

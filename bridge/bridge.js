@@ -1,5 +1,6 @@
 // Runs in every Odoo page before its own code. It replaces three browser
-// features that a system webview does not offer, and nothing else.
+// features that a system webview does not offer, and says when the page gets the
+// keyboard, which the webview does not tell either.
 (() => {
     "use strict";
     if (window.top !== window || location.origin !== "__INSTANCE_ORIGIN__") {
@@ -54,6 +55,25 @@
         call("bridge_open", { url: destination.href });
         return { closed: false, opener: null, focus() {}, blur() {}, postMessage() {}, close() { this.closed = true; } };
     };
+
+    // A busy page hears of the keyboard late, perhaps when the person has already
+    // gone to the other page. So the app asks for `here` before it believes it.
+    const here = Symbol.for("ohdoo.here");
+    const came = () => {
+        window[here] = true;
+        call("bridge_focus");
+    };
+    addEventListener("focus", came);
+    addEventListener("blur", () => {
+        const inside = document.activeElement;
+        window[here] = inside instanceof HTMLIFrameElement;
+        try {
+            // It went into a part of the page, which hears of the next time alone.
+            if (window[here]) inside.contentWindow.addEventListener("focus", came);
+        } catch {
+            // Of another site, so it cannot be heard.
+        }
+    });
 
     window.print = () => void call("bridge_print");
 })();

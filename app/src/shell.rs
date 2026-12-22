@@ -92,6 +92,8 @@ struct State {
     finding: Option<TabId>,
     /// How many times they asked to, so that asking again goes back to the field.
     finds: u32,
+    /// How many times a page in sight said that it got the keyboard.
+    arrivals: u32,
     /// Where our interface and the page were put last, in that order.
     placed: Option<(Area, Area)>,
     /// Set while they move from there to where they go.
@@ -143,6 +145,7 @@ struct Glide {
 struct Limits {
     notify: RateLimiter,
     open: RateLimiter,
+    focus: RateLimiter,
     shortcut: RateLimiter,
 }
 
@@ -150,6 +153,7 @@ struct Limits {
 pub enum Request {
     Notify,
     Open,
+    Focus,
     Shortcut,
 }
 
@@ -160,6 +164,9 @@ pub struct Snapshot {
     pub unread: BTreeMap<InstanceId, u32>,
     pub tabs: Vec<Tab>,
     pub active: Option<TabId>,
+    /// The tabs whose page shows, from left to right: the active one, alone or with
+    /// the one at its side.
+    pub in_sight: Vec<TabId>,
     /// All tabs, the last one used first.
     pub recent: Vec<TabId>,
     pub closed: Vec<SavedTab>,
@@ -199,6 +206,7 @@ impl Shell {
             unread: state.tabs.unread_by_instance(),
             tabs: state.tabs.list().to_vec(),
             active,
+            in_sight: state.tabs.in_sight(),
             recent: state.tabs.recent(),
             closed: state.tabs.closed().cloned().collect(),
             favorites: state.favorites.list().to_vec(),
@@ -270,12 +278,14 @@ impl Shell {
         let limits = state.limits.entry(tab).or_insert_with(|| Limits {
             notify: RateLimiter::new(5, Duration::from_secs(2)),
             open: RateLimiter::new(5, Duration::from_secs(1)),
+            focus: RateLimiter::new(20, Duration::from_millis(50)),
             // Holding Ctrl+Tab repeats the key.
             shortcut: RateLimiter::new(20, Duration::from_millis(50)),
         });
         match request {
             Request::Notify => &mut limits.notify,
             Request::Open => &mut limits.open,
+            Request::Focus => &mut limits.focus,
             Request::Shortcut => &mut limits.shortcut,
         }
         .allow(Instant::now())
@@ -530,6 +540,9 @@ pub async fn sleep(app: &AppHandle, id: TabId) -> tauri::Result<()> {
     if let Some(next) = next {
         activate_tab(app, next)?;
     }
+    if shell.lock().tabs.is_paired(id) {
+        separate(app)?;
+    }
     if let Some(webview) = page_of(app, id) {
         put_to_sleep(app, id, &webview);
     }
@@ -636,6 +649,7 @@ fn grant_bridge(app: &AppHandle, instance: &Instance) -> tauri::Result<()> {
         .webview(format!("tab-{}-*", instance.id))
         .permission("allow-bridge-notify")
         .permission("allow-bridge-open")
+        .permission("allow-bridge-focus")
         .permission("allow-bridge-print");
     #[cfg(not(target_os = "macos"))]
     let capability = capability.permission("allow-shortcut");
@@ -867,11 +881,18 @@ fn add_page(app: &AppHandle, instance: &Instance, tab: &Tab) -> tauri::Result<()
     let snapshot = app.state::<Shell>().snapshot();
     let (_, area) = areas(&window, &snapshot)?;
     // A tab that wakes in the background must not flash over the active one.
-    let in_front = snapshot.active == Some(tab.id);
-    let x = if in_front { area.x } else { -area.width };
+    let mut panes = panes(&snapshot, area).into_iter();
+    let pane = panes.find(|(id, _)| *id == tab.id);
+    let area = pane.map_or(
+        Area {
+            x: -area.width,
+            ..area
+        },
+        |(_, area)| area,
+    );
     let webview = window.add_child(
         tab_webview(app, instance, tab)?,
-        LogicalPosition::new(x, area.y),
+        LogicalPosition::new(area.x, area.y),
         LogicalSize::new(area.width, area.height),
     )?;
     #[cfg(target_os = "macos")]
@@ -882,11 +903,11 @@ fn add_page(app: &AppHandle, instance: &Instance, tab: &Tab) -> tauri::Result<()
     webview.set_zoom(instance.zoom.factor())
 }
 
-/// Loads the active tab if it was asleep and puts everything in place.
+/// Loads the tabs in sight that were asleep and puts everything in place.
 fn show_active(app: &AppHandle) -> tauri::Result<()> {
-    let active = app.state::<Shell>().lock().tabs.active();
-    if let Some(active) = active {
-        wake(app, active)?;
+    let in_sight = app.state::<Shell>().lock().tabs.in_sight();
+    for tab in in_sight {
+        wake(app, tab)?;
     }
     layout(app)
 }
@@ -1170,6 +1191,86 @@ pub fn activate_tab(app: &AppHandle, id: TabId) -> tauri::Result<()> {
         state.view = View::Page;
     }
     show_active(app)
+}
+
+/// Shows a tab on the right of the active one.
+pub fn show_beside(app: &AppHandle, id: TabId) -> tauri::Result<()> {
+    {
+        let shell = app.state::<Shell>();
+        let mut state = shell.lock();
+        state.tabs.pair_with_active(id);
+        state.view = View::Page;
+    }
+    show_active(app)
+}
+
+/// Leaves the active tab alone. The other one keeps its page.
+pub fn separate(app: &AppHandle) -> tauri::Result<()> {
+    app.state::<Shell>().lock().tabs.separate();
+    layout(app)
+}
+
+/// Shows the tab used before this one at its side, or leaves this one alone.
+pub fn toggle_beside(app: &AppHandle) -> tauri::Result<()> {
+    let (paired, last) = {
+        let shell = app.state::<Shell>();
+        let state = shell.lock();
+        let recent = state.tabs.recent();
+        (state.tabs.in_sight().len() > 1, recent.get(1).copied())
+    };
+    match last {
+        _ if paired => separate(app),
+        Some(last) => show_beside(app, last),
+        None => Ok(()),
+    }
+}
+
+/// The person went to the page of one of the two tabs side by side, so the keys
+/// and the buttons are for that one now. It already has the keyboard.
+pub async fn focused(app: &AppHandle, id: TabId) -> tauri::Result<()> {
+    const HERE: &str = "window[Symbol.for('ohdoo.here')] === true";
+    let shell = app.state::<Shell>();
+    {
+        let mut state = shell.lock();
+        // A page out of sight must not come forward by itself.
+        if !state.tabs.in_sight().contains(&id) {
+            return Ok(());
+        }
+        state.arrivals = state.arrivals.wrapping_add(1);
+        if state.tabs.active() == Some(id) {
+            return Ok(());
+        }
+    }
+    let Some(page) = page_of(app, id) else {
+        return Ok(());
+    };
+    // A busy page says it late, when the keyboard may have gone on. By the time it
+    // answers it knows, unless that happened after we asked. Then the other page
+    // has said that it has it, and we ask again.
+    let looked_in = loop {
+        let arrivals = shell.lock().arrivals;
+        if ask(&page, HERE, PATIENCE).await.as_deref() != Some("true") {
+            return Ok(());
+        }
+        let mut state = shell.lock();
+        if !state.tabs.in_sight().contains(&id) {
+            return Ok(());
+        }
+        if state.arrivals == arrivals {
+            state.tabs.activate(id);
+            break state.finding.take();
+        }
+    };
+    // The field to find a text was for the other page. It may have brought out
+    // hidden tabs, which now leave with it.
+    if let Some(tab) = looked_in {
+        if let Some(webview) = page_of(app, tab) {
+            webview.eval(format!("({FIND})(\"\", 0)"))?;
+        }
+        return glide_all(app);
+    }
+    changed(app);
+    Ok(())
 }
 
 pub fn activate_neighbour(app: &AppHandle, offset: isize) -> tauri::Result<()> {
@@ -1539,6 +1640,17 @@ pub fn areas(window: &Window, snapshot: &Snapshot) -> tauri::Result<(Area, Area)
     ))
 }
 
+/// Which tabs share the area of the page, and what each one takes.
+pub fn panes(snapshot: &Snapshot, page: Area) -> Vec<(TabId, Area)> {
+    match snapshot.in_sight[..] {
+        [left, right] => {
+            let [first, second] = page.halves();
+            vec![(left, first), (right, second)]
+        }
+        _ => snapshot.active.into_iter().map(|tab| (tab, page)).collect(),
+    }
+}
+
 fn place(webview: &Webview, area: Area) -> tauri::Result<()> {
     webview.set_bounds(Rect {
         position: LogicalPosition::new(area.x, area.y).into(),
@@ -1645,14 +1757,16 @@ fn glide_step(app: &AppHandle) -> tauri::Result<()> {
     if let Some(ui) = app.get_webview(UI) {
         place(&ui, now.0)?;
     }
-    if let Some(webview) = active_webview(app) {
-        place(&webview, now.1)?;
+    for (tab, area) in panes(&snapshot, now.1) {
+        if let Some(webview) = page_of(app, tab) {
+            place(&webview, area)?;
+        }
     }
     shell.lock().placed = Some(now);
     Ok(())
 }
 
-/// Puts our interface and the active tab in place and hides the other tabs.
+/// Puts our interface and the tabs in sight in place and hides the other tabs.
 fn place_now(app: &AppHandle) -> tauri::Result<()> {
     let window = window(app)?;
     let shell = app.state::<Shell>();
@@ -1671,12 +1785,14 @@ fn place_now(app: &AppHandle) -> tauri::Result<()> {
     if let Some(ui) = app.get_webview(UI) {
         place(&ui, interface)?;
     }
+    let panes = panes(&snapshot, page);
     for tab in &snapshot.tabs {
         let Some(webview) = app.get_webview(&tab_label(tab)) else {
             continue;
         };
-        if Some(tab.id) == snapshot.active && page_in_front {
-            place(&webview, page)?;
+        let pane = panes.iter().find(|(id, _)| *id == tab.id && page_in_front);
+        if let Some((_, area)) = pane {
+            place(&webview, *area)?;
             webview.show()?;
         } else {
             webview.hide()?;

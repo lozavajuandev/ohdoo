@@ -255,6 +255,16 @@ pub fn send_to_back(webview: &PlatformWebview) {
     }
 }
 
+/// Two fingers sideways go back and forward, as in Safari. The page keeps the
+/// gesture where it has something to scroll that way.
+pub fn swipe_through_history(webview: &PlatformWebview) {
+    // SAFETY: the webview is valid during `with_webview`, on the main thread.
+    unsafe {
+        let view = &*webview.inner().cast::<WKWebView>();
+        view.setAllowsBackForwardNavigationGestures(true);
+    }
+}
+
 /// Hides the close, minimize and zoom buttons together with the tabs.
 pub fn show_window_buttons(window: &tauri::Window, visible: bool) -> tauri::Result<()> {
     let window = window.clone();
@@ -372,6 +382,8 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&item("find-in-page", "Find in the Page", "Cmd+F")?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
+        .item(&item("back", "Back", "Cmd+[")?)
+        .item(&item("forward", "Forward", "Cmd+]")?)
         .item(&item("reload", "Reload Page", "Cmd+R")?)
         .item(&item(
             "developer-mode",

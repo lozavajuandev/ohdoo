@@ -38,6 +38,9 @@ nobody has used them day to day.
 - Finds a tab, an account or a closed tab as you type (`Cmd+Shift+K`).
 - Finds a text in the page (`Cmd+F`), also inside the fields of a form. It counts
   and marks every match, and `nomina` finds `Nómina`.
+- Goes back and forward through what you saw in a tab, with `Cmd+[` and `Cmd+]`
+  (`Alt` and the arrows on Windows and Linux) or with two fingers on the trackpad
+  of a Mac.
 - Makes the pages larger or smaller (`Cmd++`, `Cmd+-` and `Cmd+0`), and remembers
   the size for each account.
 - Opens links such as `ohdoo://open?url=https://company.odoo.com/odoo/sales`,

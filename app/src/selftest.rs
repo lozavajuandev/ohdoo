@@ -386,6 +386,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         finding(app, first, &home)
     });
     a3.activate()?;
+    report.add("back and forward go through the screens of a page", {
+        travelling(app, first, &home)
+    });
+    a3.activate()?;
     report.add("the zoom is of the whole instance and of no other", {
         zooming(app, first, &home, [&a2, &a3], &b2)
     });
@@ -709,6 +713,33 @@ fn menu_key(app: &AppHandle, _key: &'static str, _shift: bool, _action: &str) ->
     }
     #[cfg(not(target_os = "macos"))]
     crate::actions::by_name(app, _action).map_err(text)
+}
+
+fn travelling(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
+    let page = Page::open(app, instance, &format!("{home}/odoo/sales"))?;
+    // As Odoo does: the address changes and no page loads.
+    page.js("window.__kept = true; history.pushState(null, '', '/odoo/sales/7'); 0")?;
+    let shows = |path: &str| {
+        wait("the screen", || {
+            (page.js("window.__kept && location.pathname") == Ok(path.into())).then_some(())
+        })
+        .map_err(|error| format!("{error} {path}: {:?}", page.js("location.href")))
+    };
+    shows("/odoo/sales/7")?;
+    menu_key(app, "[", false, "back")?;
+    shows("/odoo/sales")?;
+    menu_key(app, "]", false, "forward")?;
+    shows("/odoo/sales/7")?;
+    // Also to another document.
+    page.js("location.href = '/odoo/invoices'; 0")?;
+    wait("the other page", || {
+        (page.js("!window.__kept && document.readyState") == Ok("complete".into())).then_some(())
+    })?;
+    menu_key(app, "[", false, "back")?;
+    wait("the page before", || {
+        (page.js("location.pathname") == Ok("/odoo/sales/7".into())).then_some(())
+    })?;
+    shell::close_tab(app, page.tab).map_err(text)
 }
 
 fn zooming(

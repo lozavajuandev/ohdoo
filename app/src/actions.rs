@@ -22,6 +22,8 @@ pub enum Action {
     Find,
     FindInPage,
     Reload,
+    Back,
+    Forward,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -82,6 +84,8 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
             Ok(())
         }
         Action::Reload => shell::active_webview(app).map_or(Ok(()), |webview| webview.reload()),
+        Action::Back => shell::travel(app, -1),
+        Action::Forward => shell::travel(app, 1),
         Action::ZoomIn => shell::set_zoom(app, Zoom::larger),
         Action::ZoomOut => shell::set_zoom(app, Zoom::smaller),
         Action::ZoomReset => shell::set_zoom(app, |_| Zoom::default()),
@@ -132,6 +136,6 @@ mod tests {
             assert!(action.is_ok(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 20 + 18);
+        assert_eq!(seen, 22 + 20);
     }
 }

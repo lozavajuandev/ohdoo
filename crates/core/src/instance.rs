@@ -108,6 +108,18 @@ impl Instance {
         Ok(())
     }
 
+    /// The address of a page of another instance in this one. The path says which
+    /// record it is, so it is the same record only if one is a copy of the other.
+    /// Of the rest it keeps what Odoo uses to choose a screen: there could also be
+    /// a token, and that one is for the other server.
+    pub fn counterpart(&self, page: &Url) -> Url {
+        let mut address = self.address.clone();
+        address.set_path(page.path());
+        address.set_query(only_screen(page.query()).as_deref());
+        address.set_fragment(only_screen(page.fragment()).as_deref());
+        address
+    }
+
     pub fn owns(&self, url: &Url) -> bool {
         // `origin()` of a blob URL is the origin of the page that created it.
         url.origin().is_tuple() && url.origin() == self.address.origin()
@@ -121,6 +133,18 @@ pub fn for_new_tab(instances: &[Instance]) -> Option<&Instance> {
         [only] => Some(only),
         _ => None,
     }
+}
+
+/// Up to Odoo 17 the screen is in the fragment: `#model=sale.order&id=7`.
+fn only_screen(pairs: Option<&str>) -> Option<String> {
+    const SCREEN: [&str; 6] = ["action", "active_id", "id", "menu_id", "model", "view_type"];
+    let pairs = pairs.unwrap_or_default().split('&');
+    let kept = pairs.filter(|pair| {
+        let name = pair.split_once('=').map(|(name, _)| name);
+        name.is_some_and(|name| SCREEN.contains(&name))
+    });
+    let kept: Vec<&str> = kept.collect();
+    (!kept.is_empty()).then(|| kept.join("&"))
 }
 
 fn name_or_host(name: &str, address: &Url) -> String {
@@ -332,6 +356,32 @@ mod tests {
         let kept = instance.clone();
         assert_eq!(instance.change(&wrong), Err(AddressError::InvalidHost));
         assert_eq!(instance, kept);
+    }
+
+    #[test]
+    fn finds_the_same_page_in_another_instance() {
+        let copy = Instance::new("Test", parse_address("test.example.com:8443").unwrap());
+        for (page, expected) in [
+            ("/odoo/sales/7", "/odoo/sales/7"),
+            ("/odoo/action-12/7?debug=1", "/odoo/action-12/7"),
+            (
+                "/web?debug=assets#cids=1&id=7&menu_id=3&model=sale.order&view_type=form",
+                "/web#id=7&menu_id=3&model=sale.order&view_type=form",
+            ),
+            ("/my/orders/7?access_token=secret&id=7", "/my/orders/7?id=7"),
+            (
+                "/web/reset_password?token=secret#secret",
+                "/web/reset_password",
+            ),
+        ] {
+            let page = Url::parse(&format!("https://erp.example.com{page}")).unwrap();
+            let found = copy.counterpart(&page);
+            assert_eq!(
+                found.as_str(),
+                format!("https://test.example.com:8443{expected}")
+            );
+            assert!(copy.owns(&found));
+        }
     }
 
     #[test]

@@ -1172,6 +1172,33 @@ pub fn duplicate(app: &AppHandle, id: TabId) -> tauri::Result<()> {
     let (Some(instance), Some(address)) = (instance, address(app, id)) else {
         return Ok(());
     };
+    open_next_to(app, id, instance, address)
+}
+
+/// Opens the page of a tab in another instance, next to it.
+pub fn open_in(app: &AppHandle, id: TabId, other: InstanceId) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let owner = shell.lock().tabs.get(id).map(|tab| tab.instance);
+    let owner = owner.and_then(|owner| shell.instance(owner));
+    let (Some(owner), Some(other), Some(page)) = (owner, shell.instance(other), address(app, id))
+    else {
+        return Ok(());
+    };
+    let page = if owner.owns(&page) {
+        other.counterpart(&page)
+    } else {
+        other.address.clone()
+    };
+    open_next_to(app, id, other.id, page)
+}
+
+fn open_next_to(
+    app: &AppHandle,
+    id: TabId,
+    instance: InstanceId,
+    address: Url,
+) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
     if let Some(copy) = open_tab(app, instance, address)? {
         let mut state = shell.lock();
         // Without the copy, which is what `move_to` counts.

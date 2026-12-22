@@ -4,11 +4,11 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use client_core::{Rest, TabId, TabsSide};
+use client_core::{InstanceId, Rest, TabId, TabsSide};
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, Wry,
-    menu::{ContextMenu, Menu, MenuBuilder, MenuItem, MenuItemBuilder},
+    menu::{ContextMenu, Menu, MenuBuilder, MenuItem, MenuItemBuilder, SubmenuBuilder},
 };
 
 use crate::shell::{self, Shell};
@@ -26,6 +26,7 @@ pub struct TabMenu {
 pub enum Entry {
     Reload,
     Duplicate,
+    OpenIn(InstanceId),
     CopyUrl,
     Browser,
     Pin,
@@ -43,6 +44,7 @@ pub enum Entry {
 pub struct Labels {
     reload: String,
     duplicate: String,
+    open_in: String,
     copy_url: String,
     browser: String,
     pin: String,
@@ -101,11 +103,27 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
             .enabled(enabled)
             .build(app)
     };
+    let mut open_in = SubmenuBuilder::new(app, &text.open_in);
+    let others_to_open = snapshot
+        .instances
+        .iter()
+        .filter(|one| one.id != tab.instance);
+    for instance in others_to_open {
+        // One `&` alone marks the letter that chooses the entry.
+        let name = instance.name.replace('&', "&&");
+        open_in = open_in.item(&item(Entry::OpenIn(instance.id), &name, true)?);
+    }
     let menu = MenuBuilder::new(app)
         // The first one opens under the mouse, so a slip there must do no harm.
         .item(&item(Entry::CopyUrl, &text.copy_url, true)?)
         .item(&item(Entry::Browser, &text.browser, true)?)
-        .item(&item(Entry::Duplicate, &text.duplicate, true)?)
+        .item(&item(Entry::Duplicate, &text.duplicate, true)?);
+    let menu = if snapshot.instances.len() > 1 {
+        menu.item(&open_in.build()?)
+    } else {
+        menu
+    };
+    let menu = menu
         .item(&item(Entry::Reload, &text.reload, !tab.asleep)?)
         .separator()
         .item(&item(pin, pin_text, true)?)
@@ -156,6 +174,7 @@ pub async fn run(app: &AppHandle, entry: Entry, tab: TabId) -> tauri::Result<()>
     match entry {
         Entry::Reload => shell::reload(app, tab),
         Entry::Duplicate => shell::duplicate(app, tab),
+        Entry::OpenIn(instance) => shell::open_in(app, tab, instance),
         Entry::CopyUrl => {
             let _ = copy_address(app, tab);
             Ok(())
@@ -227,6 +246,8 @@ mod tests {
         let tab = serde_json::from_str("7").unwrap();
         let entry = name(Entry::CopyUrl, tab).unwrap();
         assert_eq!(read(&entry), Some((Entry::CopyUrl, tab)));
+        let other = Entry::OpenIn(client_core::InstanceId::random());
+        assert_eq!(read(&name(other, tab).unwrap()), Some((other, tab)));
         for other in ["close-tab", "", "tab ", "tab [\"erase\",7]"] {
             assert_eq!(read(other), None, "{other}");
         }

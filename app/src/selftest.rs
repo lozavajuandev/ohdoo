@@ -396,6 +396,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         },
     );
     a3.activate()?;
+    report.add("a page opens in another account, without its token", {
+        in_another_account(app, first, second, &home)
+    });
+    a3.activate()?;
     report.add("the pages of production and test show what they are", {
         marking(app, first, &home, &b2)
     });
@@ -813,6 +817,33 @@ fn editing(app: &AppHandle, instance: InstanceId, page: &Page) -> Outcome {
     in_row("row.querySelector('.remove').click()")?;
     in_row("row.querySelector('form > div > button').click()")?;
     wait("the new place", || (place() == Some(at - 1)).then_some(()))
+}
+
+fn in_another_account(app: &AppHandle, from: InstanceId, to: InstanceId, home: &str) -> Outcome {
+    use crate::tab_menu::{Entry, run};
+    let shell = app.state::<Shell>();
+    let source = Page::open(
+        app,
+        from,
+        &format!("{home}/odoo/sales/7?access_token=secret"),
+    )?;
+    tauri::async_runtime::block_on(run(app, Entry::OpenIn(to), source.tab)).map_err(text)?;
+    let now = shell.snapshot();
+    let at = |id: Option<TabId>| now.tabs.iter().position(|tab| Some(tab.id) == id);
+    same(at(now.active), at(Some(source.tab)).map(|at| at + 1))?;
+    let copy = Page {
+        app: app.clone(),
+        tab: now.active.ok_or("no tab")?,
+        webview: shell::active_webview(app).ok_or("no page")?,
+    };
+    copy.ready()?;
+    same(
+        copy.js("location.href")?,
+        format!("{home}/odoo/sales/7").into(),
+    )?;
+    copy.run("return (await fetch('/whoami')).text()")
+        .and_then(|user| same(user, "user=bob".into()))?;
+    shell::close_tabs(app, &[source.tab, copy.tab]).map_err(text)
 }
 
 fn marking(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> Outcome {

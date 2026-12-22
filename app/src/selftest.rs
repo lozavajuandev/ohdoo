@@ -1233,6 +1233,11 @@ fn notification_click(app: &AppHandle, page: &Page, other: &Page) -> Outcome {
     wait("the number on the icon", || {
         (shell.badge() == 4).then_some(())
     })?;
+    let unread = shell.snapshot().unread;
+    same(
+        unread.into_iter().collect::<Vec<_>>(),
+        vec![(instance.ok_or("no tab")?, 4)],
+    )?;
     page.js("document.title = 'Inbox'; 0")?;
     wait("the number to go away", || {
         (shell.badge() == 0).then_some(())

@@ -373,18 +373,23 @@ impl Tabs {
         tabs.into_iter().map(|tab| tab.id).collect()
     }
 
-    /// Unread messages. All pages of an instance show the same number, so each
-    /// instance counts once.
+    /// Unread messages of all the instances together.
     pub fn unread(&self) -> u32 {
+        let counts = self.unread_by_instance().into_values();
+        counts.fold(0, |sum, count| sum.saturating_add(count))
+    }
+
+    /// Unread messages of each instance that has any. All its pages show the same
+    /// number, so it counts once.
+    pub fn unread_by_instance(&self) -> BTreeMap<InstanceId, u32> {
         let mut counts = BTreeMap::new();
         for tab in self.list.iter().filter(|tab| !tab.asleep) {
             let (count, _) = count(&tab.title).unwrap_or_default();
             let most = counts.entry(tab.instance).or_insert(0);
             *most = count.max(*most);
         }
+        counts.retain(|_, count| *count > 0);
         counts
-            .values()
-            .fold(0, |sum, count| sum.saturating_add(*count))
     }
 
     /// The tab `offset` places away from the active one, wrapping around.
@@ -577,8 +582,13 @@ mod tests {
             tabs.get_mut(id).unwrap().title = title.into();
         }
         assert_eq!(tabs.unread(), 5);
+        let first = tabs.get(ids[0]).unwrap().instance;
+        let second = tabs.get(other).unwrap().instance;
+        let each = |tabs: &Tabs| tabs.unread_by_instance();
+        assert_eq!(each(&tabs), BTreeMap::from([(first, 3), (second, 2)]));
         tabs.get_mut(other).unwrap().title = "(draft) Inbox".into();
         assert_eq!(tabs.unread(), 3);
+        assert_eq!(each(&tabs), BTreeMap::from([(first, 3)]));
         assert_eq!(tabs.sleep(ids[0]).unwrap().title, "Sales");
         assert_eq!(tabs.session().tabs[1].title, "Contacts");
     }

@@ -5,6 +5,7 @@ const TEXT = {
         instances: "Instances", manage: "Instances: open, add or remove", add: "Add an instance", address: "Address", name: "Name (optional)",
         connect: "Connect", newTab: "New tab", close: "Close tab", remove: "Remove", sure: "Remove and sign out?",
         edit: "Edit", save: "Save", cancel: "Cancel", rename: "Name", color: "Color", up: "Move up", down: "Move down",
+        unread: (count) => `${count} unread`,
         kind: "Environment", kinds: { unmarked: "Unmarked", production: "Production", test: "Test" },
         kindHint: "Production and test show a line on the top edge of every page.",
         left: "Tabs on the left", top: "Tabs on top", hide: "Hide the tabs", show: "Keep the tabs in sight",
@@ -33,6 +34,7 @@ const TEXT = {
         instances: "Instancias", manage: "Instancias: abrir, agregar o quitar", add: "Agregar una instancia", address: "Dirección", name: "Nombre (opcional)",
         connect: "Conectar", newTab: "Nueva pestaña", close: "Cerrar pestaña", remove: "Quitar", sure: "¿Quitar y cerrar sesión?",
         edit: "Editar", save: "Guardar", cancel: "Cancelar", rename: "Nombre", color: "Color", up: "Subir", down: "Bajar",
+        unread: (count) => `${count} sin leer`,
         kind: "Entorno", kinds: { unmarked: "Sin marcar", production: "Producción", test: "Pruebas" },
         kindHint: "Producción y pruebas muestran una línea en el borde superior de cada página.",
         left: "Pestañas a la izquierda", top: "Pestañas arriba", hide: "Ocultar las pestañas", show: "Dejar las pestañas a la vista",
@@ -113,7 +115,7 @@ function tabElement(tab, state) {
 /** Nothing for an instance that nobody marked. */
 const kindName = (instance) => (!instance || instance.kind === "unmarked" ? "" : text.kinds[instance.kind]);
 
-function instanceElement(instance, position, all) {
+function instanceElement(instance, position, { instances: all, unread }) {
     const element = document.createElement("li");
     element.dataset.instance = instance.color;
     const open = button("open", "", () => invoke("ui_open_tab", { instance: instance.id }));
@@ -128,6 +130,12 @@ function instanceElement(instance, position, all) {
     const address = document.createElement("small");
     address.textContent = new URL(instance.address).host;
     open.append(name, address);
+    if (unread[instance.id]) {
+        const count = document.createElement("small");
+        count.className = "unread";
+        count.textContent = text.unread(unread[instance.id]);
+        open.append(count);
+    }
     // Removing deletes the session, so it takes a second click.
     const remove = button("remove", text.remove, (self) => {
         if ("sure" in self.dataset) {
@@ -143,7 +151,7 @@ function instanceElement(instance, position, all) {
     });
     const edit = button("remove", text.edit, () => {
         editing = editing?.id === instance.id ? null : { id: instance.id, form: editorElement(instance, position, all) };
-        drawInstances(all);
+        drawInstances();
         editing?.form.elements.name.select();
     });
     edit.ariaExpanded = String(editing?.id === instance.id);
@@ -192,30 +200,33 @@ function editorElement(instance, position, all) {
     const down = button("", text.down, move(1));
     down.disabled = position === all.length - 1;
     const actions = document.createElement("div");
-    actions.append(up, down, button("", text.cancel, () => closeEditor(all)), save);
+    actions.append(up, down, button("", text.cancel, closeEditor), save);
     form.append(name.label, colors, kind.label, actions);
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         const { name, color, kind } = form.elements;
         const changes = { name: name.value, color: Number(color.value), kind: kind.value };
-        closeEditor(all);
+        closeEditor();
         invoke("ui_change_instance", { instance: instance.id, changes });
     });
     form.addEventListener("keydown", (event) => {
         if (event.key !== "Escape" || event.isComposing) return;
         event.stopPropagation();
-        closeEditor(all);
+        closeEditor();
     });
     return form;
 }
 
-function closeEditor(instances) {
+function closeEditor() {
     editing = null;
-    drawInstances(instances);
+    drawInstances();
 }
 
-function drawInstances(instances) {
-    $("#instances").replaceChildren(...instances.map(instanceElement));
+/** The instances and their unread messages, as they were drawn last. */
+let listed;
+function drawInstances() {
+    const rows = listed.instances.map((instance, position) => instanceElement(instance, position, listed));
+    $("#instances").replaceChildren(...rows);
 }
 
 function labelled(name, field) {
@@ -259,7 +270,7 @@ function findable(state) {
             return item(tab.instance, tab.title, "", () => invoke("ui_activate_tab", { tab: id }));
         }),
         ...state.instances.map(({ id, name }) =>
-            item(id, name, text.open, () => invoke("ui_open_tab", { instance: id }))),
+            item(id, name, state.unread[id] ? text.unread(state.unread[id]) : text.open, () => invoke("ui_open_tab", { instance: id }))),
         ...state.closed.map((tab, position) =>
             item(tab.instance, tab.title, text.closed, () => invoke("ui_reopen_tab", { place: position }))),
     ];
@@ -352,12 +363,13 @@ function draw(state) {
     $("#saved").hidden = state.downloads.length === 0;
     $("#saved").toggleAttribute("data-running", state.downloads.some(({ status }) => status === "running"));
     $("#home h1").hidden = state.instances.length === 0;
-    const instances = JSON.stringify(state.instances);
+    listed = { instances: state.instances, unread: state.unread };
+    const instances = JSON.stringify(listed);
     if (instances !== drawnInstances) {
         drawnInstances = instances;
         // Someone may be writing in the form, and what changed can be the zoom.
         if (!state.instances.some(({ id }) => id === editing?.id)) editing = null;
-        drawInstances(state.instances);
+        drawInstances();
     }
 }
 

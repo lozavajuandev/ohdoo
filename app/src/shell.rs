@@ -8,9 +8,9 @@ use std::{
 };
 
 use client_core::{
-    Area, Cover, Decision, DeveloperMode, Frame, Instance, InstanceId, Preferences, RateLimiter,
-    Rest, SavedTab, Session, Tab, TabId, Tabs, arrange, decide, for_new_tab, has_credentials,
-    is_openable_externally, is_web_link, linked_page,
+    Area, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId, Preferences,
+    RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, arrange, decide, for_new_tab, glide,
+    has_credentials, is_openable_externally, is_web_link, linked_page, wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -42,6 +42,17 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const DEVELOPER_MODE: &str = "typeof window.odoo?.debug === 'string' ? odoo.debug : null";
 
 const SLEEP_AFTER: Duration = Duration::from_secs(15 * 60);
+/// About one screen refresh.
+const FRAME: Duration = Duration::from_millis(16);
+/// Where the app watches the cursor, hidden tabs leave nothing in sight and
+/// the page takes the whole window. WebKitGTK on Wayland cannot tell where the
+/// cursor is, so on Linux an edge of them stays for the mouse to touch.
+const WATCH_CURSOR: bool = cfg!(not(target_os = "linux"));
+const HIDDEN_EDGE: f64 = if WATCH_CURSOR { 0.0 } else { EDGE };
+/// How often to look where the cursor is while the tabs are hidden.
+const WATCH: Duration = Duration::from_millis(40);
+/// A cursor that slips off the tabs for less than this does not hide them.
+const LEAVE: Duration = Duration::from_millis(300);
 
 pub struct Shell {
     state: Mutex<State>,
@@ -71,6 +82,10 @@ struct State {
     /// Hidden tabs are out because the mouse is on them.
     revealed: bool,
     window_buttons: bool,
+    /// Where our interface and the page were put last, in that order.
+    placed: Option<(Area, Area)>,
+    /// Set while they move from there to where they go.
+    glide: Option<Glide>,
     limits: HashMap<TabId, Limits>,
     /// Tabs that have not shown any page yet.
     blank: HashSet<TabId>,
@@ -107,6 +122,12 @@ impl Hidden {
             Self::Until(then) => now.duration_since(then) < Duration::from_secs(1),
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct Glide {
+    from: (Area, Area),
+    started: Instant,
 }
 
 struct Limits {
@@ -258,6 +279,11 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
     tauri::async_runtime::spawn(keep_session(app.clone()));
     tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
+    // The self-test brings the tabs out by itself, with the cursor anywhere,
+    // and the watcher would hide them while it measures.
+    if WATCH_CURSOR && cfg!(not(feature = "selftest")) {
+        tauri::async_runtime::spawn(watch_cursor(app.clone()));
+    }
 
     // On macOS the content reaches the top edge and the tabs share the title bar.
     let configs = &app.config().app.windows;
@@ -344,6 +370,48 @@ async fn keep_session(app: AppHandle) {
             saved = Some(session);
         }
     }
+}
+
+/// Brings hidden tabs out when the cursor touches the edge of the window, and
+/// hides them again when it leaves them. Our interface also hides them when
+/// the mouse leaves it, but nothing of it is in sight to bring them out.
+async fn watch_cursor(app: AppHandle) {
+    let mut away_since = None;
+    loop {
+        tokio::time::sleep(WATCH).await;
+        let snapshot = app.state::<Shell>().snapshot();
+        let Ok(window) = window(&app) else { continue };
+        if snapshot.view != View::Page || !snapshot.preferences.tabs_hidden {
+            away_since = None;
+            continue;
+        }
+        let at = cursor(&window).ok().flatten();
+        let wanted = wants_tabs(snapshot.preferences.tabs_side, snapshot.revealed, at);
+        if !snapshot.revealed {
+            // Not through another window that lies over ours.
+            if wanted && window.is_focused().unwrap_or(false) {
+                let _ = reveal_tabs(&app, true);
+            }
+        } else if wanted {
+            away_since = None;
+        } else if away_since.get_or_insert_with(Instant::now).elapsed() >= LEAVE {
+            away_since = None;
+            let _ = reveal_tabs(&app, false);
+        }
+    }
+}
+
+/// Where the cursor is in the window, in logical pixels, or `None` outside it.
+fn cursor(window: &Window) -> tauri::Result<Option<(f64, f64)>> {
+    let scale = window.scale_factor()?;
+    let cursor = window.cursor_position()?;
+    let origin = window.inner_position()?;
+    let size = window.inner_size()?;
+    let x = cursor.x - f64::from(origin.x);
+    let y = cursor.y - f64::from(origin.y);
+    let inside =
+        (0.0..f64::from(size.width)).contains(&x) && (0.0..f64::from(size.height)).contains(&y);
+    Ok(inside.then_some((x / scale, y / scale)))
 }
 
 async fn rest_idle_tabs(app: AppHandle) {
@@ -1124,13 +1192,19 @@ pub fn set_preferences(
     revealed: bool,
 ) -> tauri::Result<()> {
     let shell = app.state::<Shell>();
-    {
+    let same_side = {
         let mut state = shell.lock();
+        let same_side = state.preferences.tabs_side == preferences.tabs_side;
         state.preferences = preferences;
         state.revealed = revealed && preferences.tabs_hidden;
-    }
+        same_side
+    };
     store::save(&shell.folder.join("preferences.json"), &preferences)?;
-    place_all(app)
+    if same_side {
+        glide_all(app)
+    } else {
+        place_all(app)
+    }
 }
 
 pub fn reveal_tabs(app: &AppHandle, visible: bool) -> tauri::Result<()> {
@@ -1143,7 +1217,7 @@ pub fn reveal_tabs(app: &AppHandle, visible: bool) -> tauri::Result<()> {
         }
         state.revealed = revealed;
     }
-    place_all(app)
+    glide_all(app)
 }
 
 pub fn active_webview(app: &AppHandle) -> Option<Webview> {
@@ -1172,6 +1246,7 @@ pub fn areas(window: &Window, snapshot: &Snapshot) -> tauri::Result<(Area, Area)
         snapshot.preferences,
         cover,
         FLOATING,
+        HIDDEN_EDGE,
     ))
 }
 
@@ -1200,13 +1275,86 @@ fn layout(app: &AppHandle) -> tauri::Result<()> {
     })
 }
 
-/// Runs on the main thread, one at a time, so that the last change wins.
+/// Runs on the main thread, one at a time, so that the last change wins. It
+/// stops a glide halfway.
 fn place_all(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
+        handle.state::<Shell>().lock().glide = None;
         let _ = place_now(&handle);
         changed(&handle);
     })
+}
+
+/// Like `place_all`, but the tabs and the page move there a step each frame:
+/// in one jump the eye loses where they went. It starts from wherever they
+/// are, also halfway through another glide.
+fn glide_all(app: &AppHandle) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let shell = handle.state::<Shell>();
+        let in_front = shell.lock().view == View::Page;
+        let placed = shell.lock().placed;
+        let (Some(from), true) = (placed, in_front) else {
+            shell.lock().glide = None;
+            let _ = place_now(&handle);
+            changed(&handle);
+            return;
+        };
+        let started = Instant::now();
+        shell.lock().glide = Some(Glide { from, started });
+        // At once, so that they come with the tabs and leave with them rather
+        // than float over the page while the tabs move.
+        #[cfg(target_os = "macos")]
+        if let Ok(window) = window(&handle) {
+            let snapshot = shell.snapshot();
+            let visible = snapshot.revealed || !snapshot.preferences.tabs_hidden;
+            let _ = crate::macos::show_window_buttons(&window, visible);
+        }
+        changed(&handle);
+    })?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let end = Instant::now() + GLIDE + FRAME * 4;
+        while Instant::now() < end {
+            tokio::time::sleep(FRAME).await;
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let _ = glide_step(&app);
+            });
+        }
+    });
+    Ok(())
+}
+
+/// One frame of a glide; the last one puts everything in its place.
+fn glide_step(app: &AppHandle) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let Some(Glide { from, started }) = shell.lock().glide else {
+        return Ok(());
+    };
+    let progress = glide(started.elapsed());
+    if progress >= 1.0 {
+        shell.lock().glide = None;
+        place_now(app)?;
+        changed(app);
+        return Ok(());
+    }
+    let window = window(app)?;
+    let snapshot = shell.snapshot();
+    let (interface, page) = areas(&window, &snapshot)?;
+    let now = (
+        from.0.toward(interface, progress),
+        from.1.toward(page, progress),
+    );
+    if let Some(ui) = app.get_webview(UI) {
+        place(&ui, now.0)?;
+    }
+    if let Some(webview) = active_webview(app) {
+        place(&webview, now.1)?;
+    }
+    shell.lock().placed = Some(now);
+    Ok(())
 }
 
 /// Puts our interface and the active tab in place and hides the other tabs.
@@ -1221,7 +1369,9 @@ fn place_now(app: &AppHandle) -> tauri::Result<()> {
     {
         let visible = !page_in_front || snapshot.revealed || !snapshot.preferences.tabs_hidden;
         crate::macos::show_window_buttons(&window, visible)?;
-        shell.lock().window_buttons = visible && !window.is_fullscreen()?;
+        // Also while the buttons are hidden: only the edge of the tabs is in sight
+        // then, and making room as they glide out would jump.
+        shell.lock().window_buttons = !window.is_fullscreen()?;
     }
     if let Some(ui) = app.get_webview(UI) {
         place(&ui, interface)?;
@@ -1237,6 +1387,7 @@ fn place_now(app: &AppHandle) -> tauri::Result<()> {
             webview.hide()?;
         }
     }
+    shell.lock().placed = Some((interface, page));
     Ok(())
 }
 

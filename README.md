@@ -21,8 +21,10 @@ nobody has used them day to day.
   several, such as two people on one database or two databases, it asks which.
   The people button lists them, to add or remove one.
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
-  edge of the window. Drag a tab to move it. Tabs that do not fit on top scroll
-  sideways.
+  edge of the window. Hidden, nothing of them stays in sight (on Linux, a thin
+  edge). They slide in and out. On the left the page makes room for them, so
+  they never cover it; on top, on macOS, they lie over it. Drag a tab to move
+  it. Tabs that do not fit on top scroll sideways.
 - Opens with the tabs you had, and loads each one when you look at it.
 - Puts a tab to sleep after 15 minutes out of sight, to free its memory. Tabs with
   unsaved changes, a half-written message, a call or a point of sale stay awake,

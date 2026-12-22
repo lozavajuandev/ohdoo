@@ -10,6 +10,11 @@
         "Ctrl+W": "close-tab",
         "Ctrl+R": "reload",
         "F5": "reload",
+        "Ctrl++": "zoom-in",
+        "Ctrl+Shift++": "zoom-in",
+        "Ctrl+=": "zoom-in",
+        "Ctrl+-": "zoom-out",
+        "Ctrl+0": "zoom-reset",
         "Ctrl+Tab": "next-tab",
         "Ctrl+Shift+Tab": "previous-tab",
         "Ctrl+Shift+T": "reopen-tab",
@@ -26,6 +31,8 @@
     // other letters, such as Cyrillic, the place of the key on a US keyboard.
     const name = ({ key, code }) => {
         if (/^[a-z]$/i.test(key)) return key.toUpperCase();
+        // Each layout has these somewhere else, and the number pad has them too.
+        if (/^[-+=0]$/.test(key)) return key;
         return key.length > 1 ? key : code.replace(/^Key/, "");
     };
     const internals = window.__TAURI_INTERNALS__;

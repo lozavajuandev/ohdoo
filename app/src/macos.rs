@@ -64,7 +64,7 @@ pub fn install(webview: &PlatformWebview) {
     if let Some(main) = MainThreadMarker::new()
         && let Some(menu) = NSApplication::sharedApplication(main).mainMenu()
     {
-        respect_shift(&menu);
+        correct_keys(&menu);
     }
     // SAFETY: both pointers are valid during `with_webview`, which runs on the
     // main thread. The replacements have the signatures AppKit and WebKit
@@ -160,13 +160,25 @@ unsafe extern "C-unwind" fn confirm_leaving(
 
 /// The menu library writes every key in lowercase, and macOS then ignores Shift:
 /// the item for Cmd+Shift+K would answer to Cmd+K, which belongs to Odoo.
-fn respect_shift(menu: &NSMenu) {
+///
+/// It has no plus sign either. What it calls Cmd+Shift+= is Cmd++ here, which is
+/// one key in Spanish and two in English. Cmd+= is there for those who do not
+/// press Shift, as in any browser, and the menu does not show it.
+fn correct_keys(menu: &NSMenu) {
     for item in menu.itemArray() {
         if let Some(menu) = item.submenu() {
-            respect_shift(&menu);
+            correct_keys(&menu);
         }
         let shift = NSEventModifierFlags::Shift;
-        if item.keyEquivalentModifierMask().contains(shift) {
+        let modifiers = item.keyEquivalentModifierMask();
+        let is_equals = item.keyEquivalent().to_string() == "=";
+        if is_equals && modifiers.contains(shift) {
+            item.setKeyEquivalent(&NSString::from_str("+"));
+            item.setKeyEquivalentModifierMask(modifiers.difference(shift));
+        } else if is_equals {
+            item.setHidden(true);
+            item.setAllowsKeyEquivalentWhenHidden(true);
+        } else if modifiers.contains(shift) {
             let key = item.keyEquivalent().to_string().to_uppercase();
             item.setKeyEquivalent(&NSString::from_str(&key));
         }
@@ -367,6 +379,11 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             "Cmd+Shift+D",
         )?)
         .separator()
+        .item(&item("zoom-in", "Zoom In", "Cmd+Shift+=")?)
+        .item(&item("zoom-in", "Zoom In", "Cmd+=")?)
+        .item(&item("zoom-out", "Zoom Out", "Cmd+-")?)
+        .item(&item("zoom-reset", "Actual Size", "Cmd+0")?)
+        .separator()
         .item(&item("hide-tabs", "Hide or Show Tabs", "Cmd+Shift+S")?)
         .item(&item(
             "move-tabs",
@@ -394,6 +411,29 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     MenuBuilder::new(app)
         .items(&[&program, &file, &edit, &view, &window])
         .build()
+}
+
+/// Presses a key with Command on the menu, which works on a locked screen too.
+/// `false` if no item answers to it.
+#[cfg(feature = "selftest")]
+pub fn press_on_menu(key: &str, shift: bool) -> bool {
+    use objc2_app_kit::NSEventType;
+    use objc2_foundation::NSPoint;
+
+    let Some(main) = MainThreadMarker::new() else {
+        return false;
+    };
+    let mut modifiers = NSEventModifierFlags::Command;
+    if shift {
+        modifiers |= NSEventModifierFlags::Shift;
+    }
+    let key = NSString::from_str(key);
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown, NSPoint::new(0.0, 0.0), modifiers, 0.0, 0, None, &key, &key, false, 0,
+    );
+    let menu = NSApplication::sharedApplication(main).mainMenu();
+    menu.zip(event)
+        .is_some_and(|(menu, event)| menu.performKeyEquivalent(&event))
 }
 
 /// How much of the top of a page the system believes to be covered.

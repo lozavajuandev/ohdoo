@@ -386,6 +386,9 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         finding(app, first, &home)
     });
     a3.activate()?;
+    report.add("the zoom is of the whole instance and of no other", {
+        zooming(app, first, &home, [&a2, &a3], &b2)
+    });
 
     report.add("a page cannot call the commands of the interface", {
         a3.run(
@@ -690,6 +693,63 @@ fn finding(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
     same(shell.snapshot().revealed, false)?;
     shell::set_preferences(app, before, false).map_err(text)?;
     shell::close_tab(app, page.tab).map_err(text)
+}
+
+/// Presses a key of the menu, or runs what it does where there is no menu.
+fn menu_key(app: &AppHandle, _key: &'static str, _shift: bool, _action: &str) -> Outcome {
+    #[cfg(target_os = "macos")]
+    {
+        let (sender, receiver) = mpsc::channel();
+        app.run_on_main_thread(move || {
+            let _ = sender.send(crate::macos::press_on_menu(_key, _shift));
+        })
+        .map_err(text)?;
+        same(receiver.recv_timeout(PATIENCE).map_err(text)?, true)
+            .map_err(|_| format!("no item of the menu answers to {_key}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    crate::actions::by_name(app, _action).map_err(text)
+}
+
+fn zooming(
+    app: &AppHandle,
+    instance: InstanceId,
+    home: &str,
+    same_instance: [&Page; 2],
+    other: &Page,
+) -> Outcome {
+    // A larger page has room for fewer of its own pixels.
+    let width = |page: &Page| {
+        page.js("innerWidth")
+            .map(|width| width.as_f64().unwrap_or(0.0))
+    };
+    let [in_back, active] = same_instance;
+    let before = (width(active)?, width(in_back)?, width(other)?);
+    let shows = |page: &Page, before: f64, zoom: f64| {
+        let mut now = 0.0;
+        wait("the zoom", || {
+            now = width(page).ok()?;
+            ((now - before / zoom).abs() <= 2.0).then_some(())
+        })
+        .map_err(|error| format!("{error} {zoom}: {before} became {now}"))
+    };
+    active.activate()?;
+    menu_key(app, "+", false, "zoom-in")?;
+    shows(active, before.0, 1.1)?;
+    menu_key(app, "+", true, "zoom-in")?;
+    shows(active, before.0, 1.25)?;
+    menu_key(app, "=", false, "zoom-in")?;
+    shows(active, before.0, 1.5)?;
+    shows(in_back, before.1, 1.5)?;
+    shows(other, before.2, 1.0)?;
+    let new = Page::open(app, instance, &format!("{home}/zoomed"))?;
+    shows(&new, before.0, 1.5)?;
+    shell::close_tab(app, new.tab).map_err(text)?;
+    active.activate()?;
+    menu_key(app, "-", false, "zoom-out")?;
+    shows(active, before.0, 1.25)?;
+    menu_key(app, "0", false, "zoom-reset")?;
+    shows(active, before.0, 1.0)
 }
 
 fn only_for_a_file(app: &AppHandle, page: &Page) -> Outcome {

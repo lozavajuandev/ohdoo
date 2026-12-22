@@ -1,6 +1,6 @@
 //! What the menu of macOS and the shortcuts of Windows and Linux do.
 
-use client_core::TabsSide;
+use client_core::{TabsSide, Zoom};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, Webview};
 
@@ -22,6 +22,9 @@ pub enum Action {
     Find,
     FindInPage,
     Reload,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     DeveloperMode,
     HideTabs,
     MoveTabs,
@@ -35,6 +38,13 @@ pub fn from_menu(app: &AppHandle, id: &str) {
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || run(&app, action));
     }
+}
+
+/// What the self-test uses where there is no menu to press a key on.
+#[cfg(all(feature = "selftest", not(target_os = "macos")))]
+pub fn by_name(app: &AppHandle, name: &str) -> tauri::Result<()> {
+    let action = serde_json::from_value(name.into())?;
+    run(app, action)
 }
 
 /// The only command that both our interface and the Odoo pages can call. A page
@@ -72,6 +82,9 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
             Ok(())
         }
         Action::Reload => shell::active_webview(app).map_or(Ok(()), |webview| webview.reload()),
+        Action::ZoomIn => shell::set_zoom(app, Zoom::larger),
+        Action::ZoomOut => shell::set_zoom(app, Zoom::smaller),
+        Action::ZoomReset => shell::set_zoom(app, |_| Zoom::default()),
         Action::DeveloperMode => shell::set_developer_mode(app, None),
         Action::HideTabs => {
             let tabs_hidden = !preferences.tabs_hidden;
@@ -119,6 +132,6 @@ mod tests {
             assert!(action.is_ok(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 15 + 14);
+        assert_eq!(seen, 20 + 18);
     }
 }

@@ -22,8 +22,6 @@ const TEXT = {
             on: "Developer mode of Odoo: on\nClick to turn it off, double-click to load the assets too",
             assets: "Developer mode of Odoo: on, with assets\nClick to turn it off",
         },
-        seek: "Find in the page", before: "Previous match", after: "Next match", enough: "Stop finding",
-        none: "None",
         find: "Find a tab, favorite or instance", nothing: "Nothing matches.", closed: "Closed", open: "New tab", favorite: "Favorite",
         menu: {
             reload: "Reload", duplicate: "Duplicate", open_in: "Open in another account", copy_url: "Copy URL", browser: "Open in the browser",
@@ -55,8 +53,6 @@ const TEXT = {
             on: "Modo desarrollador de Odoo: activo\nClic para apagarlo, doble clic para cargar también los assets",
             assets: "Modo desarrollador de Odoo: activo, con assets\nClic para apagarlo",
         },
-        seek: "Buscar en la página", before: "Coincidencia anterior", after: "Coincidencia siguiente",
-        enough: "Dejar de buscar", none: "Ninguna",
         find: "Buscar una pestaña, favorita o instancia", nothing: "Nada coincide.", closed: "Cerrada", open: "Nueva pestaña", favorite: "Favorita",
         menu: {
             reload: "Recargar", duplicate: "Duplicar", open_in: "Abrir en otra cuenta", copy_url: "Copiar URL", browser: "Abrir en el navegador",
@@ -386,7 +382,6 @@ function draw(state) {
     describe($("#hide"), preferences.tabs_hidden ? text.show : text.hide);
     $("#tabs").replaceChildren(...state.tabs.map((tab) => tabElement(tab, state)));
     drawDeveloperMode(state);
-    drawSeek(state);
     // Only when it changes: a new title must not undo where the person scrolled.
     const active = `${state.active} ${state.view} ${preferences.tabs_side}`;
     if (active !== drawnActive) {
@@ -427,42 +422,6 @@ function drawDeveloperMode(state) {
     button.dataset.mode = mode;
     button.ariaPressed = String(mode !== "off");
     describe(button, text.developer[mode]);
-}
-
-/** The field that finds a text in the page. Asking for it again goes back to it. */
-let asked = null;
-function drawSeek({ finding }) {
-    $("#seek").hidden = finding === null;
-    if (finding === asked) return;
-    asked = finding;
-    if (finding === null) return;
-    const field = $("#seek input");
-    field.focus();
-    field.select();
-    seek(0);
-}
-let latest = 0;
-// One after the other: a search that ended out of turn would leave the marks of an
-// older text, or bring them back after the end.
-let searches = Promise.resolve();
-const inTurn = (job) => (searches = searches.then(job).catch((error) => console.warn(error)));
-function seek(step) {
-    const turn = ++latest;
-    inTurn(async () => {
-        // Someone who types fast waits for the last letter only.
-        if (turn !== latest && !step) return;
-        const wanted = $("#seek input").value;
-        const { at, of } = await invoke("ui_find_in_page", { text: wanted, step });
-        if (turn !== latest) return;
-        const output = $("#seek output");
-        const found = of ? `${at}/${of >= 999 ? "999+" : of}` : text.none;
-        output.textContent = wanted.trim() ? found : "";
-        output.toggleAttribute("data-none", !of);
-    });
-}
-function stopSeeking() {
-    latest++;
-    inTurn(() => invoke("ui_stop_finding"));
 }
 
 addEventListener("pointerdown", () => (pressed = true), true);
@@ -540,24 +499,6 @@ $("#developer").addEventListener("click", () => {
 $("#developer").addEventListener("dblclick", () => {
     clearTimeout(clicked);
     invoke("ui_set_developer_mode", { mode: "assets" });
-});
-describe($("#before"), text.before);
-describe($("#after"), text.after);
-describe($("#enough"), text.enough);
-$("#seek input").placeholder = $("#seek input").ariaLabel = text.seek;
-$("#seek input").addEventListener("input", () => seek(0));
-$("#seek").addEventListener("submit", (event) => {
-    event.preventDefault();
-    seek(1);
-});
-$("#before").addEventListener("click", () => seek(-1));
-$("#enough").addEventListener("click", stopSeeking);
-$("#seek").addEventListener("keydown", (event) => {
-    if (event.isComposing) return;
-    if (event.key === "Escape") stopSeeking();
-    else if (event.key === "Enter" && event.shiftKey && event.target.matches("input")) seek(-1);
-    else return;
-    event.preventDefault();
 });
 $("#finder input").addEventListener("input", async () => search(await invoke("ui_state")));
 $("#finder input").addEventListener("keydown", (event) => {

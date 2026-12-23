@@ -660,7 +660,7 @@ fn finding(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
     let interface = Page {
         app: app.clone(),
         tab: page.tab,
-        webview: app.get_webview(shell::UI).ok_or("no interface")?,
+        webview: app.get_webview(shell::SEEKER).ok_or("no box")?,
     };
     // As in a form of Odoo: labels, fields, a bold word and what nobody sees.
     page.js("document.body.innerHTML = `
@@ -693,24 +693,35 @@ fn finding(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
                 {{ bubbles: true, cancelable: true, {options} }})); 0"
         ))
     };
-    let shows = |expected: bool| {
-        wait("the field to come or go", || {
-            let hidden = interface.js("document.querySelector('#seek').hidden");
-            (hidden == Ok((!expected).into())).then_some(())
-        })
-    };
     let marked = || page.js("document.querySelectorAll('[data-ohdoo-match]').length");
 
-    // It also brings out hidden tabs, which is where the field is.
+    // Nothing else moves, so hidden tabs stay hidden.
     let before = shell.snapshot().preferences;
-    let hidden = client_core::Preferences {
-        tabs_hidden: true,
-        ..before
-    };
-    shell::set_preferences(app, hidden, false).map_err(text)?;
-    shell::find_in_page(app).map_err(text)?;
-    shows(true)?;
-    same(shell.snapshot().revealed, true)?;
+    for tabs_side in [client_core::TabsSide::Left, client_core::TabsSide::Top] {
+        let hidden = client_core::Preferences {
+            tabs_hidden: true,
+            tabs_side,
+        };
+        shell::set_preferences(app, hidden, false).map_err(text)?;
+        thread::sleep(client_core::GLIDE * 2);
+        let around = || -> Outcome<_> {
+            let ui = app.get_webview(shell::UI).ok_or("no interface")?;
+            Ok([area_of(&ui)?, area_of(&page.webview)?])
+        };
+        let placed = around()?;
+        shell::find_in_page(app).map_err(text)?;
+        box_is_over(app, &page, true)?;
+        thread::sleep(client_core::GLIDE * 2);
+        same(around()?, placed)?;
+        same(shell.snapshot().revealed, false)?;
+        // Tabs that come out on top do not cover it.
+        shell::reveal_tabs(app, true).map_err(text)?;
+        thread::sleep(client_core::GLIDE * 2);
+        box_is_over(app, &page, true)?;
+        shell::reveal_tabs(app, false).map_err(text)?;
+        thread::sleep(client_core::GLIDE * 2);
+        same(around()?, placed)?;
+    }
 
     look_for("nomina")?;
     count("1/4")?;
@@ -746,11 +757,90 @@ fn finding(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
     look_for("nomina")?;
     count("1/4")?;
     key("key: 'Escape'")?;
-    shows(false)?;
+    box_is_over(app, &page, false)?;
     same(marked()?, 0.into())?;
-    same(shell.snapshot().revealed, false)?;
     shell::set_preferences(app, before, false).map_err(text)?;
     shell::close_tab(app, page.tab).map_err(text)
+}
+
+/// Where a webview is in the window, in logical pixels.
+fn area_of(webview: &Webview) -> Outcome<client_core::Area> {
+    let bounds = webview.bounds().map_err(text)?;
+    let scale = webview.window().scale_factor().map_err(text)?;
+    let position = bounds.position.to_logical::<f64>(scale);
+    let size = bounds.size.to_logical::<f64>(scale);
+    Ok(client_core::Area {
+        x: position.x.round(),
+        y: position.y.round(),
+        width: size.width.round(),
+        height: size.height.round(),
+    })
+}
+
+/// Whether the box to find a text lies over a page, in its corner, and gets the
+/// clicks there. When it goes, the page gets them.
+fn box_is_over(app: &AppHandle, page: &Page, expected: bool) -> Outcome {
+    let shell = app.state::<Shell>();
+    let seeker = app.get_webview(shell::SEEKER).ok_or("no box")?;
+    let mut seen = String::new();
+    wait("the box to come or go", || {
+        let snapshot = shell.snapshot();
+        let areas = shell::areas(&page.webview.window(), &snapshot).ok()?;
+        let should = shell::seeker_area(&snapshot, areas);
+        let is = area_of(&seeker).ok()?;
+        let clicks = gets_a_click(&seeker, page, is);
+        seen = format!("should be at {should:?}, is at {is:?}, clicks: {clicks:?}");
+        let there = should.is_some_and(|should| {
+            let off = [should.x - is.x, should.y - is.y, should.width - is.width];
+            off.iter().all(|distance| distance.abs() <= 1.0)
+        });
+        let active = snapshot.active == Some(page.tab);
+        (clicks == Ok(expected) && (!expected || (there && active))).then_some(())
+    })
+    .map_err(|error| format!("{error}: {seen}"))
+}
+
+/// Whether the view under a point of the window is the box.
+#[cfg(target_os = "macos")]
+fn gets_a_click(seeker: &Webview, _page: &Page, _area: client_core::Area) -> Outcome<bool> {
+    let (sender, receiver) = mpsc::channel();
+    let look = move |platform| {
+        let _ = sender.send(crate::macos::takes_clicks(&platform));
+    };
+    seeker.with_webview(look).map_err(text)?;
+    receiver.recv_timeout(PATIENCE).map_err(text)
+}
+
+/// Clicks with the real mouse in the middle of the box and says who got it.
+#[cfg(not(target_os = "macos"))]
+fn gets_a_click(seeker: &Webview, page: &Page, area: client_core::Area) -> Outcome<bool> {
+    let the_box = Page {
+        app: page.app.clone(),
+        tab: page.tab,
+        webview: seeker.clone(),
+    };
+    for one in [&the_box, page] {
+        one.js("window.__clicks ??= (addEventListener('pointerdown', () => window.__clicks++, true), 0);
+                window.__clicks = 0; 0")?;
+    }
+    let window = seeker.window();
+    let scale = window.scale_factor().map_err(text)?;
+    let origin = window.inner_position().map_err(text)?;
+    let at = |start: i32, along: f64| start + (along * scale) as i32;
+    click(
+        at(origin.x, area.x + area.width / 3.0),
+        at(origin.y, area.y + area.height / 2.0),
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        for (one, is_box) in [(&the_box, true), (page, false)] {
+            if one.js("window.__clicks")? != 0 {
+                return Ok(is_box);
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err("nobody got the click".into())
 }
 
 /// Presses a key of the menu, or runs what it does where there is no menu.
@@ -985,28 +1075,18 @@ fn side_by_side(app: &AppHandle, first: InstanceId, second: InstanceId, home: &s
     same(shell.snapshot().active, Some(right.tab))?;
     fits(&[&left, &right])?;
 
-    // The field to find a text goes with its page, and the hidden tabs with it.
-    let before = shell.snapshot().preferences;
-    let hidden = client_core::Preferences {
-        tabs_hidden: true,
-        ..before
-    };
-    shell::set_preferences(app, hidden, false).map_err(text)?;
+    // The box to find a text is over its own page, and goes when the person leaves it.
     shell::find_in_page(app).map_err(text)?;
-    let ui = app.get_webview(shell::UI).ok_or("no interface")?;
-    let strip_is_in_sight = |expected: bool| {
-        wait("the tabs to come or go", || {
-            let bounds = ui.bounds().ok()?;
-            let scale = window.scale_factor().ok()?;
-            let top = bounds.position.to_logical::<f64>(scale).y;
-            ((top > -20.0) == expected).then_some(())
-        })
-    };
-    strip_is_in_sight(true)?;
+    box_is_over(app, &right, true)?;
     left.go_to()?;
-    strip_is_in_sight(false)?;
     same(shell.snapshot().finding, None)?;
-    shell::set_preferences(app, before, false).map_err(text)?;
+    box_is_over(app, &right, false)?;
+    left.go_to()?;
+    shell::find_in_page(app).map_err(text)?;
+    box_is_over(app, &left, true)?;
+    picture(app, "finding-beside")?;
+    tauri::async_runtime::block_on(shell::stop_finding(app)).map_err(text)?;
+    box_is_over(app, &left, false)?;
     right.activate()?;
 
     // Neither of them sleeps, and they come back together.
@@ -1652,6 +1732,37 @@ fn blank_link(app: &AppHandle, page: &Page) -> Outcome {
         let seen = page.js("JSON.stringify([document.hasFocus(), window.__seen])");
         format!("{error}; focus and events: {seen:?}")
     })
+}
+
+/// Clicks with the real mouse at a point of the screen.
+#[cfg(not(target_os = "macos"))]
+fn click(x: i32, y: i32) -> Outcome {
+    #[cfg(target_os = "linux")]
+    let (program, arguments) = (
+        "xdotool",
+        ["mousemove", &x.to_string(), &y.to_string(), "click", "1"].map(String::from),
+    );
+    #[cfg(windows)]
+    let (program, arguments) = (
+        "powershell",
+        [
+            "-Command".to_owned(),
+            format!(
+                "$s = New-Object -ComObject WScript.Shell; $null = $s.AppActivate({});
+                 Add-Type -Name Mouse -Namespace Test -MemberDefinition '
+                     [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y);
+                     [DllImport(\"user32.dll\")] public static extern void mouse_event(int what, int x, int y, int data, int extra);';
+                 $null = [Test.Mouse]::SetCursorPos({x}, {y}); Start-Sleep -Milliseconds 100;
+                 [Test.Mouse]::mouse_event(2, 0, 0, 0, 0); [Test.Mouse]::mouse_event(4, 0, 0, 0, 0)",
+                std::process::id()
+            ),
+        ],
+    );
+    let status = std::process::Command::new(program)
+        .args(arguments)
+        .status()
+        .map_err(|error| format!("{program}: {error}"))?;
+    same(status.success(), true)
 }
 
 /// Types on the real keyboard queue: whatever window is in front receives it.

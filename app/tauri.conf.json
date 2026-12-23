@@ -22,7 +22,7 @@
     "withGlobalTauri": false,
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost",
-      "capabilities": ["ui"]
+      "capabilities": ["ui", "seek"]
     }
   },
   "plugins": { "deep-link": { "desktop": { "schemes": ["ohdoo"] } } },

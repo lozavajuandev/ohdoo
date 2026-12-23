@@ -1,6 +1,7 @@
 //! Commands for our own interface. `capabilities/ui.json` grants them to the
-//! `ui` webview only. They are async because creating a webview from the main
-//! thread deadlocks on Windows.
+//! `ui` webview only, and `seek.json` the few that the box to find a text needs to
+//! that one. They are async because creating a webview from the main thread
+//! deadlocks on Windows.
 
 use client_core::{
     AddressError, Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address,

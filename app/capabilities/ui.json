@@ -20,8 +20,6 @@
     "allow-ui-show-tab-menu",
     "allow-ui-reopen-tab",
     "allow-ui-show",
-    "allow-ui-find-in-page",
-    "allow-ui-stop-finding",
     "allow-ui-open-favorite",
     "allow-ui-remove-favorite",
     "allow-ui-show-download",

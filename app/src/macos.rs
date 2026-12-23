@@ -10,7 +10,7 @@ use std::{cell::Cell, ffi::CStr, mem, sync::OnceLock};
 use block2::{Block, RcBlock};
 use client_core::{Frame, InstanceId};
 use objc2::{
-    MainThreadMarker, ffi,
+    MainThreadMarker, ffi, msg_send,
     rc::Retained,
     runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
     sel,
@@ -249,6 +249,22 @@ pub fn send_to_back(webview: &PlatformWebview) {
     let view = unsafe { &*webview.inner().cast::<NSView>() };
     if let Some(parent) = unsafe { view.superview() } {
         parent.addSubview_positioned_relativeTo(view, NSWindowOrderingMode::Below, None);
+    }
+}
+
+/// The same round corners as `#seek` in `ui/style.css`. A webview without a
+/// background needs a private setting of WebKit, so this cuts the view instead.
+pub fn round_corners(webview: &PlatformWebview) {
+    // SAFETY: the view is valid during `with_webview`, on the main thread, and every
+    // layer answers both selectors with these types.
+    unsafe {
+        let view = &*webview.inner().cast::<NSView>();
+        view.setWantsLayer(true);
+        let layer: Option<Retained<AnyObject>> = msg_send![view, layer];
+        if let Some(layer) = layer {
+            let _: () = msg_send![&*layer, setCornerRadius: 10.0_f64];
+            let _: () = msg_send![&*layer, setMasksToBounds: true];
+        }
     }
 }
 
@@ -540,6 +556,33 @@ pub fn covered_top(webview: &PlatformWebview) -> f64 {
     // SAFETY: the view is valid during `with_webview`, on the main thread.
     let view = unsafe { &*webview.inner().cast::<NSView>() };
     view.safeAreaInsets().top
+}
+
+/// Whether a click on a view gets to it, near its top and in its middle, through
+/// whatever lies over it.
+#[cfg(feature = "selftest")]
+pub fn takes_clicks(webview: &PlatformWebview) -> bool {
+    use objc2_foundation::NSPoint;
+
+    // SAFETY: the view is valid during `with_webview`, on the main thread.
+    let view = unsafe { &*webview.inner().cast::<NSView>() };
+    let window = view.window().and_then(|window| window.contentView());
+    // SAFETY: the superview outlives this call: the window holds it.
+    let Some(frame) = window.and_then(|content| unsafe { content.superview() }) else {
+        return false;
+    };
+    let size = view.frame().size;
+    [4.0, size.height / 2.0].into_iter().all(|from_top| {
+        let y = if view.isFlipped() {
+            from_top
+        } else {
+            size.height - from_top
+        };
+        let at = view.convertPoint_toView(NSPoint::new(size.width / 2.0, y), None);
+        frame
+            .hitTest(at)
+            .is_some_and(|hit| hit.isDescendantOf(view))
+    })
 }
 
 /// Saves what the window server shows of our own window, title bar included.

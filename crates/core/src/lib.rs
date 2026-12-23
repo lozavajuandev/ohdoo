@@ -18,7 +18,9 @@ pub use instance::{
     AddressError, Changes, Instance, InstanceId, Kind, for_new_tab, give_colors, move_instance,
     parse_address,
 };
-pub use layout::{Area, Cover, EDGE, GLIDE, Preferences, TabsSide, arrange, glide, wants_tabs};
+pub use layout::{
+    Area, Cover, EDGE, GLIDE, Preferences, SEEK, TabsSide, arrange, corner, glide, wants_tabs,
+};
 pub use limit::RateLimiter;
 pub use link::{SCHEME, has_credentials, is_web_link, linked_page, other_browser};
 pub use navigation::{Decision, Frame, decide, is_openable_externally};

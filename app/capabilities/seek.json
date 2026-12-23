@@ -1,0 +1,14 @@
+{
+  "identifier": "seek",
+  "description": "What the box to find a text in the page may do.",
+  "webviews": [
+    "seek"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "allow-ui-state",
+    "allow-ui-find-in-page",
+    "allow-ui-stop-finding",
+    "allow-shortcut"
+  ]
+}

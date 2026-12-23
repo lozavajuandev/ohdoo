@@ -158,6 +158,27 @@ pub fn arrange(
     }
 }
 
+/// The box to find a text in a page. As tall as the bar of Odoo with its gap, so
+/// that it covers no record.
+pub const SEEK: (f64, f64) = (340.0, 40.0);
+const SEEK_GAP: (f64, f64) = (12.0, 6.0);
+
+/// Where that box goes: over its page, in the top right corner. Tabs on top that
+/// came out over the page push it down.
+pub fn corner(page: Area, tabs: Area, side: TabsSide) -> Area {
+    let covered = match side {
+        TabsSide::Top => tabs.y + tabs.height,
+        TabsSide::Left => 0.0,
+    };
+    let width = SEEK.0.min(page.width - 2.0 * SEEK_GAP.0).max(0.0);
+    Area {
+        x: page.x + page.width - SEEK_GAP.0 - width,
+        y: page.y.max(covered) + SEEK_GAP.1,
+        width,
+        height: SEEK.1,
+    }
+}
+
 /// Whether hidden tabs should be out with the cursor at `at`, in logical
 /// pixels from the top left corner of the window, or outside it with `None`.
 /// The edge brings them out, and they stay while the cursor is on them.
@@ -305,6 +326,36 @@ mod tests {
             assert!(!wants_tabs(side, true, Some(beyond)), "{side:?}");
             assert!(!wants_tabs(side, true, None), "{side:?}");
         }
+    }
+
+    #[test]
+    fn the_box_to_find_a_text_stays_in_its_page_and_off_the_tabs() {
+        for side in [TabsSide::Top, TabsSide::Left] {
+            for hidden in [false, true] {
+                for cover in [REVEALED, RESTING] {
+                    for floating in [false, true] {
+                        let (tabs, page) = at(side, hidden, cover, floating);
+                        let [left, right] = page.halves();
+                        for page in [page, left, right] {
+                            let seek = corner(page, tabs, side);
+                            assert!(seek.x > page.x && seek.width > 0.0);
+                            assert!(seek.x + seek.width < page.x + page.width);
+                            assert!(seek.y > page.y);
+                            if side == TabsSide::Top {
+                                assert!(seek.y > tabs.y + tabs.height);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let tiny = Area {
+            x: 0.0,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        assert_eq!(corner(tiny, tiny, TabsSide::Left).width, 0.0);
     }
 
     #[test]

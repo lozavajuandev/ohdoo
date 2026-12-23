@@ -28,11 +28,6 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #developer[data-mode="on"], #developer[data-mode="assets"] { background: var(--accent); color: var(--on-accent); }
 #developer .assets { fill: currentColor; stroke: none; }
 #developer:not([data-mode="assets"]) .assets { display: none; }
-#seek { order: 2; display: flex; align-items: center; gap: 2px; flex: 0 0 300px; margin-left: 8px; }
-#seek input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; background: var(--page); }
-#seek output { flex: none; min-width: 44px; padding: 0 4px; text-align: right; color: var(--quiet); font-variant-numeric: tabular-nums; }
-#seek output[data-none] { color: var(--danger); }
-#seek button { width: 24px; padding: 4px; }
 #new { padding: 0 9px; font-size: 13px; }
 #new > :first-child { font-size: 17px; line-height: 1; }
 
@@ -80,10 +75,7 @@ mark { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 4
 
 [data-side="left"] body { flex-direction: row; }
 [data-side="left"] header { flex: none; width: 240px; flex-direction: column; align-items: stretch; gap: 2px; padding: 0 8px 8px; box-shadow: inset -1px 0 var(--line); }
-[data-side="left"] #buttons { order: -2; padding: 0; flex: 0 0 40px; align-items: center; justify-content: flex-end; margin: 0; }
-[data-side="left"] #seek { order: -1; flex: none; flex-wrap: wrap; margin: 0 0 6px; }
-[data-side="left"] #seek input { flex: 1 0 100%; }
-[data-side="left"] #seek output { flex: 1; text-align: left; }
+[data-side="left"] #buttons { order: 0; padding: 0; flex: 0 0 40px; align-items: center; justify-content: flex-end; margin: 0; }
 [data-side="left"] #tabs { flex-direction: column; flex: 0 1 auto; overflow: hidden auto; scrollbar-width: auto; }
 [data-side="left"] .tab { flex: none; width: auto; height: 34px; }
 [data-side="left"] #new { height: 34px; text-align: left; }
@@ -149,3 +141,13 @@ select { appearance: none; font: inherit; color: inherit; background: linear-gra
 #error { min-height: 1.45em; margin: 0 auto 8px; color: var(--danger); }
 #add > button { padding: 8px 16px; background: var(--accent); color: var(--on-accent); font-weight: 550; }
 #add > button:disabled { opacity: .6; }
+
+/* All there is in ui/seek.html, a view of 340x40px over the page: SEEK in
+   crates/core/src/layout.rs. */
+#seek { flex: 1; display: flex; align-items: center; gap: 2px; min-height: 0; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--quiet) 55%, var(--line)); }
+[data-round] #seek { border-radius: 10px; }
+#seek input { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; outline: 0; font-size: 14px; }
+#seek output { flex: none; padding: 0 6px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+#seek output[data-none] { color: var(--danger); }
+#seek button { flex: none; width: 26px; height: 26px; padding: 5px; color: var(--quiet); }
+#seek button:hover { background: var(--line); color: var(--text); }

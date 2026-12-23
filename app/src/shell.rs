@@ -9,9 +9,10 @@ use std::{
 
 use client_core::{
     AddressError, Area, Changes, Cover, Decision, DeveloperMode, EDGE, Favorite, Favorites, Frame,
-    GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SavedTab, Session, Tab,
-    TabId, Tabs, Zoom, arrange, decide, for_new_tab, give_colors, glide, has_credentials,
-    is_openable_externally, is_web_link, linked_page, move_instance, plain_title, wants_tabs,
+    GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SEEK, SavedTab, Session,
+    Tab, TabId, Tabs, Zoom, arrange, corner, decide, for_new_tab, give_colors, glide,
+    has_credentials, is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
+    wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -30,6 +31,8 @@ use crate::{downloads::Downloads, store};
 
 pub const WINDOW: &str = "main";
 pub const UI: &str = "ui";
+/// The box to find a text, which lies over the page.
+pub const SEEKER: &str = "seek";
 /// Elsewhere a page is always above our interface, so it makes room instead.
 const FLOATING: bool = cfg!(target_os = "macos");
 const BRIDGE: &str = include_str!("../../bridge/bridge.js");
@@ -176,10 +179,10 @@ pub struct Snapshot {
     pub view: View,
     pub downloads: Downloads,
     pub preferences: Preferences,
-    /// Hidden tabs are out, because the mouse is on them or for the field that
-    /// finds a text in the page.
+    /// Hidden tabs are out because the mouse is on them.
     pub revealed: bool,
-    /// Set while that field shows. It changes when the person asks for it again.
+    /// Set while the box to find a text shows. It changes when the person asks for
+    /// it again.
     pub finding: Option<u32>,
     /// The window buttons of macOS sit on top of our interface.
     pub window_buttons: bool,
@@ -221,7 +224,7 @@ impl Shell {
             },
             downloads: state.downloads.clone(),
             preferences: state.preferences,
-            revealed: state.revealed || (finding && state.preferences.tabs_hidden),
+            revealed: state.revealed,
             finding: finding.then_some(state.finds),
             window_buttons: state.window_buttons,
         }
@@ -343,18 +346,22 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     let configs = &app.config().app.windows;
     let config = configs.first().ok_or(tauri::Error::WindowNotFound)?;
     let window = WindowBuilder::from_config(app, config)?.build()?;
-    let interface = WebviewBuilder::new(UI, WebviewUrl::App("index.html".into()))
-        .accept_first_mouse(true)
-        .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"));
-    #[cfg(not(target_os = "macos"))]
-    let interface = interface.initialization_script(SHORTCUTS);
     let ui = window.add_child(
-        interface,
+        own_webview(UI, "index.html"),
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(1280.0, 800.0),
     )?;
+    let seeker = window.add_child(
+        own_webview(SEEKER, "seek.html").focused(false),
+        LogicalPosition::new(-SEEK.0, 0.0),
+        LogicalSize::new(SEEK.0, SEEK.1),
+    )?;
+    seeker.hide()?;
     #[cfg(target_os = "macos")]
-    ui.with_webview(|platform| crate::macos::install(&platform))?;
+    {
+        ui.with_webview(|platform| crate::macos::install(&platform))?;
+        seeker.with_webview(|platform| crate::macos::round_corners(&platform))?;
+    }
     let _ = &ui;
 
     let handle = app.clone();
@@ -390,6 +397,16 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         });
     }
     Ok(())
+}
+
+/// A webview with a page of ours, which goes nowhere else.
+fn own_webview(label: &str, page: &str) -> WebviewBuilder<tauri::Wry> {
+    let builder = WebviewBuilder::new(label, WebviewUrl::App(page.into()))
+        .accept_first_mouse(true)
+        .on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.initialization_script(SHORTCUTS);
+    builder
 }
 
 /// Brings back the tabs of an earlier run. Only the active one loads, plus one
@@ -498,7 +515,12 @@ pub async fn rest(app: &AppHandle, limit: Duration) {
 fn put_to_sleep(app: &AppHandle, id: TabId, webview: &Webview) {
     // Odoo changes the address without loading a page.
     update_tab(app, id, None, webview.url().ok());
-    if app.state::<Shell>().lock().tabs.sleep(id).is_some() {
+    let shell = app.state::<Shell>();
+    let mut state = shell.lock();
+    if state.tabs.sleep(id).is_some() {
+        // The marks go with the page.
+        state.finding.take_if(|finding| *finding == id);
+        drop(state);
         let _ = webview.close();
         changed(app);
     }
@@ -605,10 +627,12 @@ pub struct Found {
     pub of: u32,
 }
 
-/// Brings out the field to find a text in the active page, or goes back to it.
+/// Shows the box to find a text over the active page, or goes back to it. Nothing
+/// else moves.
 pub fn find_in_page(app: &AppHandle) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let shows = shell.snapshot().finding.is_some();
     {
-        let shell = app.state::<Shell>();
         let mut state = shell.lock();
         let Some(active) = state.tabs.active().filter(|_| state.view == View::Page) else {
             return Ok(());
@@ -616,7 +640,12 @@ pub fn find_in_page(app: &AppHandle) -> tauri::Result<()> {
         state.finding = Some(active);
         state.finds = state.finds.wrapping_add(1);
     }
-    glide_all(app)?;
+    // On macOS the pages stay behind, and GTK raises what it shows. On Windows what the
+    // window got last is on top. That can be a page, so the window gets the box again.
+    if let (true, false, Some(seeker)) = (cfg!(windows), shows, app.get_webview(SEEKER)) {
+        seeker.reparent(&window(app)?)?;
+    }
+    place_seeker(app)?;
     focus_front(app)
 }
 
@@ -633,11 +662,11 @@ pub async fn find_text(app: &AppHandle, text: &str, step: i8) -> Found {
     found.unwrap_or_default()
 }
 
-/// Takes the field and the marks away and goes back to the page.
+/// Takes the box and the marks away and goes back to the page.
 pub async fn stop_finding(app: &AppHandle) -> tauri::Result<()> {
     find_text(app, "", 0).await;
     app.state::<Shell>().lock().finding = None;
-    glide_all(app)?;
+    place_seeker(app)?;
     focus_front(app)
 }
 
@@ -1261,13 +1290,12 @@ pub async fn focused(app: &AppHandle, id: TabId) -> tauri::Result<()> {
             break state.finding.take();
         }
     };
-    // The field to find a text was for the other page. It may have brought out
-    // hidden tabs, which now leave with it.
+    // The box to find a text was for the other page.
     if let Some(tab) = looked_in {
         if let Some(webview) = page_of(app, tab) {
             webview.eval(format!("({FIND})(\"\", 0)"))?;
         }
-        return glide_all(app);
+        return place_seeker(app);
     }
     changed(app);
     Ok(())
@@ -1671,15 +1699,50 @@ fn focus_front(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     app.run_on_main_thread(move || {
         let snapshot = handle.state::<Shell>().snapshot();
-        let front = if snapshot.view == View::Page && snapshot.finding.is_none() {
-            active_webview(&handle)
-        } else {
-            handle.get_webview(UI)
+        let front = match snapshot.view {
+            View::Page if snapshot.finding.is_some() => handle.get_webview(SEEKER),
+            View::Page => active_webview(&handle),
+            _ => handle.get_webview(UI),
         };
         if let Some(webview) = front {
             let _ = webview.set_focus();
         }
     })
+}
+
+/// Where the box to find a text goes, while it shows.
+pub fn seeker_area(snapshot: &Snapshot, (interface, page): (Area, Area)) -> Option<Area> {
+    snapshot.finding?;
+    let mut panes = panes(snapshot, page).into_iter();
+    let (_, pane) = panes.find(|(tab, _)| Some(*tab) == snapshot.active)?;
+    Some(corner(pane, interface, snapshot.preferences.tabs_side))
+}
+
+/// Shows, moves or hides the box to find a text and leaves the rest where it is,
+/// also halfway through a glide.
+fn place_seeker(app: &AppHandle) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = place_seeker_now(&handle);
+        changed(&handle);
+    })
+}
+
+fn place_seeker_now(app: &AppHandle) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let snapshot = shell.snapshot();
+    let placed = shell.lock().placed;
+    let area = placed.and_then(|placed| seeker_area(&snapshot, placed));
+    let Some(webview) = app.get_webview(SEEKER) else {
+        return Ok(());
+    };
+    match area {
+        Some(area) => {
+            place(&webview, area)?;
+            webview.show()
+        }
+        None => webview.hide(),
+    }
 }
 
 /// Runs on the main thread, one at a time, so that the last change wins. It
@@ -1762,6 +1825,9 @@ fn glide_step(app: &AppHandle) -> tauri::Result<()> {
             place(&webview, area)?;
         }
     }
+    if let (Some(area), Some(webview)) = (seeker_area(&snapshot, now), app.get_webview(SEEKER)) {
+        place(&webview, area)?;
+    }
     shell.lock().placed = Some(now);
     Ok(())
 }
@@ -1799,7 +1865,7 @@ fn place_now(app: &AppHandle) -> tauri::Result<()> {
         }
     }
     shell.lock().placed = Some((interface, page));
-    Ok(())
+    place_seeker_now(app)
 }
 
 fn changed(app: &AppHandle) {
@@ -1814,7 +1880,9 @@ fn changed(app: &AppHandle) {
     if let (Some(unread), Ok(window)) = (unread, window(app)) {
         let _ = window.set_badge_count((unread > 0).then_some(unread.into()));
     }
-    let _ = app.emit_to(UI, "state", shell.snapshot());
+    let snapshot = shell.snapshot();
+    let _ = app.emit_to(SEEKER, "finding", snapshot.finding);
+    let _ = app.emit_to(UI, "state", snapshot);
 }
 
 #[cfg(all(test, target_os = "macos"))]

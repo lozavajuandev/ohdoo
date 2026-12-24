@@ -87,6 +87,8 @@ pub fn run() {
             commands::ui_show_tab_menu,
             commands::ui_reopen_tab,
             commands::ui_show,
+            commands::ui_find_in_page,
+            commands::ui_stop_finding,
             commands::ui_show_download,
             commands::ui_set_developer_mode,
             commands::ui_set_preferences,

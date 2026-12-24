@@ -36,6 +36,8 @@ nobody has used them day to day.
   `Cmd+Shift+D`. A double click on the button loads the assets too. Like in Odoo,
   it is for the whole account: its other tabs change when they load again.
 - Finds a tab, an account or a closed tab as you type (`Cmd+Shift+K`).
+- Finds a text in the page (`Cmd+F`), also inside the fields of a form. It counts
+  and marks every match, and `nomina` finds `Nómina`.
 - Opens links such as `ohdoo://open?url=https://company.odoo.com/odoo/sales`,
   when the address belongs to one of your accounts.
 - Sends links that leave your Odoo to your browser.
@@ -79,7 +81,7 @@ cargo run
 
 Shortcuts on macOS (on Windows and Linux, `Ctrl` takes the place of `Cmd`): `Cmd+T` new tab, `Cmd+W` close, `Cmd+Shift+T` reopen,
 `Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+D` developer mode,
-`Cmd+Shift+K` find, `Cmd+Shift+S` hide or show the tabs,
+`Cmd+Shift+K` find a tab, `Cmd+F` find in the page, `Cmd+Shift+S` hide or show the tabs,
 `Cmd+Shift+E` move them to the left or to the top, `Ctrl+Shift+PageUp` and
 `Ctrl+Shift+PageDown` move the tab, `Cmd+Alt+L`
 downloads (`Ctrl+J` on Windows and Linux).

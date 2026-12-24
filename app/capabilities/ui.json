@@ -18,6 +18,8 @@
     "allow-ui-show-tab-menu",
     "allow-ui-reopen-tab",
     "allow-ui-show",
+    "allow-ui-find-in-page",
+    "allow-ui-stop-finding",
     "allow-ui-show-download",
     "allow-ui-set-developer-mode",
     "allow-ui-set-preferences",

@@ -382,11 +382,17 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         developer_mode(app, first, &home, &a3)
     });
 
+    report.add("a text is found in the page, and in its fields", {
+        finding(app, first, &home)
+    });
+    a3.activate()?;
+
     report.add("a page cannot call the commands of the interface", {
         a3.run(
             "const calls = [
                 ['ui_state', {}],
                 ['ui_add_instance', { name: 'x', address: 'x.test' }],
+                ['ui_find_in_page', { text: 'x', step: 0 }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
                 ['plugin:opener|open_url', { url: 'https://x.test' }],
                 ['plugin:notification|notify', { options: { title: 'x' } }],
@@ -584,6 +590,106 @@ fn developer_mode(app: &AppHandle, instance: InstanceId, home: &str, other: &Pag
     shell::close_tab(app, page.tab).map_err(text)?;
     same(shell.snapshot().tabs.len(), before - 1)?;
     other.activate()
+}
+
+/// Looks for a text the way the interface does, from its own field.
+fn finding(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
+    let shell = app.state::<Shell>();
+    let page = Page::open(app, instance, &format!("{home}/finding"))?;
+    let interface = Page {
+        app: app.clone(),
+        tab: page.tab,
+        webview: app.get_webview(shell::UI).ok_or("no interface")?,
+    };
+    // As in a form of Odoo: labels, fields, a bold word and what nobody sees.
+    page.js("document.body.innerHTML = `
+            <p>N\u{f3}mina de <b>enero</b></p><p hidden>nomina</p>
+            <div style='display: contents'><span>La NOMINA\n   de</span> febrero</div>
+            <input id='name' value='Nomina 7'><input type='password' value='nomina'>
+            <script type='text/plain'>nomina</script>
+            <div id='box' style='height: 200px; overflow: auto'>
+                <p style='height: 3000px'>x</p><p id='last'>nomina</p></div>
+            <p>nomi</p><p>na</p>`; 0")?;
+    let count = |expected: &str| {
+        let mut seen = Value::Null;
+        wait("the count", || {
+            seen = interface
+                .js("document.querySelector('#seek output').textContent")
+                .ok()?;
+            (seen == expected).then_some(())
+        })
+        .map_err(|error| format!("{error} {expected}: {seen}"))
+    };
+    let look_for = |text: &str| {
+        interface.js(&format!(
+            "{{ const field = document.querySelector('#seek input'); field.value = '{text}';
+                field.dispatchEvent(new Event('input')); 0 }}"
+        ))
+    };
+    let key = |options: &str| {
+        interface.js(&format!(
+            "document.querySelector('#seek input').dispatchEvent(new KeyboardEvent('keydown',
+                {{ bubbles: true, cancelable: true, {options} }})); 0"
+        ))
+    };
+    let shows = |expected: bool| {
+        wait("the field to come or go", || {
+            let hidden = interface.js("document.querySelector('#seek').hidden");
+            (hidden == Ok((!expected).into())).then_some(())
+        })
+    };
+    let marked = || page.js("document.querySelectorAll('[data-ohdoo-match]').length");
+
+    // It also brings out hidden tabs, which is where the field is.
+    let before = shell.snapshot().preferences;
+    let hidden = client_core::Preferences {
+        tabs_hidden: true,
+        ..before
+    };
+    shell::set_preferences(app, hidden, false).map_err(text)?;
+    shell::find_in_page(app).map_err(text)?;
+    shows(true)?;
+    same(shell.snapshot().revealed, true)?;
+
+    look_for("nomina")?;
+    count("1/4")?;
+    same(marked()?, 1.into())?;
+    // Someone types fast: the marks are of the last text, not of the slowest.
+    for _ in 0..10 {
+        look_for("nothing like it")?;
+        look_for("nomina")?;
+        thread::sleep(Duration::from_millis(100));
+        same(marked()?, 1.into())?;
+    }
+    look_for("n\u{f3}mina  de")?;
+    count("1/2")?;
+    look_for("de enero")?;
+    count("1/1")?;
+    look_for("nomina")?;
+    count("1/4")?;
+    // Back from the first one goes to the last, which has to come into sight.
+    key("key: 'Enter', shiftKey: true")?;
+    count("4/4")?;
+    same(
+        page.js("{ const [one, box] = ['last', 'box'].map((id) => document.getElementById(id).getBoundingClientRect());
+                   one.top >= box.top && one.bottom <= box.bottom }")?,
+        true.into(),
+    )?;
+    interface.js("document.querySelector('#seek').requestSubmit(); 0")?;
+    count("1/4")?;
+    picture(app, "finding")?;
+    let none = interface.js("document.documentElement.lang === 'es' ? 'Ninguna' : 'None'")?;
+    look_for("nothing like it")?;
+    count(none.as_str().unwrap_or_default())?;
+
+    look_for("nomina")?;
+    count("1/4")?;
+    key("key: 'Escape'")?;
+    shows(false)?;
+    same(marked()?, 0.into())?;
+    same(shell.snapshot().revealed, false)?;
+    shell::set_preferences(app, before, false).map_err(text)?;
+    shell::close_tab(app, page.tab).map_err(text)
 }
 
 fn only_for_a_file(app: &AppHandle, page: &Page) -> Outcome {
@@ -1057,6 +1163,22 @@ fn readable_tabs(app: &AppHandle, page: &Page) -> Outcome {
     .map_err(|error| format!("{error}; {seen}"))
 }
 
+/// Saves what the window shows when `SELFTEST_PICTURES` names a folder.
+fn picture(_app: &AppHandle, _name: &str) -> Outcome {
+    #[cfg(target_os = "macos")]
+    if let Some(folder) = std::env::var_os("SELFTEST_PICTURES") {
+        let file = PathBuf::from(folder).join(format!("{_name}.png"));
+        let (sender, receiver) = mpsc::channel();
+        thread::sleep(Duration::from_millis(600));
+        let take = move || {
+            let _ = sender.send(crate::macos::picture(&file));
+        };
+        _app.run_on_main_thread(take).map_err(text)?;
+        receiver.recv_timeout(PATIENCE).map_err(text)?;
+    }
+    Ok(())
+}
+
 /// Compares where the webviews are with what `layout.rs` says, and saves a
 /// picture of each arrangement when `SELFTEST_PICTURES` names a folder.
 fn arrangements(app: &AppHandle, page: &Page) -> Outcome {
@@ -1065,7 +1187,6 @@ fn arrangements(app: &AppHandle, page: &Page) -> Outcome {
     let before = app.state::<Shell>().snapshot().preferences;
     let window = app.get_window(shell::WINDOW).ok_or("no window")?;
     let ui = app.get_webview(shell::UI).ok_or("no interface")?;
-    let pictures = std::env::var_os("SELFTEST_PICTURES").map(PathBuf::from);
     let mut outcome = Ok(());
     for (name, side, hidden, revealed, home) in [
         ("top", TabsSide::Top, false, false, false),
@@ -1084,17 +1205,7 @@ fn arrangements(app: &AppHandle, page: &Page) -> Outcome {
         shell::show(app, if home { View::Instances } else { View::Page }).map_err(text)?;
         shell::set_preferences(app, preferences, revealed).map_err(text)?;
         thread::sleep(Duration::from_millis(400));
-        #[cfg(target_os = "macos")]
-        if let Some(folder) = &pictures {
-            let file = folder.join(format!("{name}.png"));
-            thread::sleep(Duration::from_millis(600));
-            window
-                .run_on_main_thread(move || {
-                    crate::macos::picture(&file);
-                })
-                .map_err(text)?;
-        }
-        let _ = &pictures;
+        picture(app, name)?;
 
         let (ui_area, page_area) =
             shell::areas(&window, &app.state::<Shell>().snapshot()).map_err(text)?;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ui-stop-finding"
+description = "Enables the ui_stop_finding command without any pre-configured scope."
+commands.allow = ["ui_stop_finding"]
+
+[[permission]]
+identifier = "deny-ui-stop-finding"
+description = "Denies the ui_stop_finding command without any pre-configured scope."
+commands.deny = ["ui_stop_finding"]

@@ -12,6 +12,8 @@ fn main() {
         "ui_show_tab_menu",
         "ui_reopen_tab",
         "ui_show",
+        "ui_find_in_page",
+        "ui_stop_finding",
         "ui_show_download",
         "ui_set_developer_mode",
         "ui_set_preferences",

@@ -20,6 +20,7 @@ pub enum Action {
     TabBack,
     TabForward,
     Find,
+    FindInPage,
     Reload,
     DeveloperMode,
     HideTabs,
@@ -53,6 +54,7 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
     match action {
         Action::NewTab => shell::new_tab(app),
         Action::Find => shell::show(app, View::Finder),
+        Action::FindInPage => shell::find_in_page(app),
         Action::Downloads => shell::show(app, View::Downloads),
         Action::ReopenTab => shell::reopen_tab(app, 0),
         Action::CloseTab => match shell.active_tab() {
@@ -117,6 +119,6 @@ mod tests {
             assert!(action.is_ok(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 14 + 13);
+        assert_eq!(seen, 15 + 14);
     }
 }

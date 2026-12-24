@@ -356,6 +356,8 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .copy()
         .paste()
         .select_all()
+        .separator()
+        .item(&item("find-in-page", "Find in the Page", "Cmd+F")?)
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("reload", "Reload Page", "Cmd+R")?)

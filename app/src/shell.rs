@@ -9,8 +9,8 @@ use std::{
 
 use client_core::{
     Area, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId, Preferences,
-    RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, arrange, decide, for_new_tab, glide,
-    has_credentials, is_openable_externally, is_web_link, linked_page, wants_tabs,
+    RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom, arrange, decide, for_new_tab,
+    glide, has_credentials, is_openable_externally, is_web_link, linked_page, wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -785,8 +785,7 @@ fn add_page(app: &AppHandle, instance: &Instance, tab: &Tab) -> tauri::Result<()
     )?;
     #[cfg(target_os = "macos")]
     webview.with_webview(|platform| crate::macos::send_to_back(&platform))?;
-    let _ = webview;
-    Ok(())
+    webview.set_zoom(instance.zoom.factor())
 }
 
 /// Loads the active tab if it was asleep and puts everything in place.
@@ -994,6 +993,32 @@ pub fn set_developer_mode(app: &AppHandle, mode: Option<DeveloperMode>) -> tauri
     // From the page itself, as Odoo does, so that it saves what is being edited.
     let address = serde_json::Value::from(address.as_str());
     webview.eval(format!("location.assign({address})"))
+}
+
+/// Changes how large the pages of the active instance look, all of them at once.
+pub fn set_zoom(app: &AppHandle, change: impl Fn(Zoom) -> Zoom) -> tauri::Result<()> {
+    let shell = app.state::<Shell>();
+    let (zoom, labels) = {
+        let mut state = shell.lock();
+        let active = state.tabs.active().and_then(|id| state.tabs.get(id));
+        let Some(id) = active.map(|tab| tab.instance) else {
+            return Ok(());
+        };
+        let instance = state.instances.iter_mut().find(|one| one.id == id);
+        let Some(instance) = instance else {
+            return Ok(());
+        };
+        instance.zoom = change(instance.zoom);
+        let zoom = instance.zoom;
+        shell.save_instances(&state)?;
+        let tabs = state.tabs.list().iter().filter(|tab| tab.instance == id);
+        (zoom, tabs.map(tab_label).collect::<Vec<_>>())
+    };
+    for webview in labels.iter().filter_map(|label| app.get_webview(label)) {
+        webview.set_zoom(zoom.factor())?;
+    }
+    changed(app);
+    Ok(())
 }
 
 pub fn open_externally(app: &AppHandle, url: &Url) {

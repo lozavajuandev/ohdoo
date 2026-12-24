@@ -38,6 +38,8 @@ nobody has used them day to day.
 - Finds a tab, an account or a closed tab as you type (`Cmd+Shift+K`).
 - Finds a text in the page (`Cmd+F`), also inside the fields of a form. It counts
   and marks every match, and `nomina` finds `Nómina`.
+- Makes the pages larger or smaller (`Cmd++`, `Cmd+-` and `Cmd+0`), and remembers
+  the size for each account.
 - Opens links such as `ohdoo://open?url=https://company.odoo.com/odoo/sales`,
   when the address belongs to one of your accounts.
 - Sends links that leave your Odoo to your browser.

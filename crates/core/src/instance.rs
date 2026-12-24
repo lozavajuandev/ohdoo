@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 use uuid::Uuid;
 
+use crate::Zoom;
+
 /// Identifies one account on one server. It also names the browsing profile, so
 /// two instances never share cookies even when they point at the same address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -47,6 +49,8 @@ pub struct Instance {
     /// Extra hosts a tab may visit, for single sign-on providers.
     #[serde(default)]
     pub sign_in_hosts: BTreeSet<String>,
+    #[serde(default)]
+    pub zoom: Zoom,
 }
 
 impl Instance {
@@ -61,6 +65,7 @@ impl Instance {
             address,
             // Databases on Odoo Online offer "Sign in with Odoo.com".
             sign_in_hosts: BTreeSet::from(["accounts.odoo.com".to_owned()]),
+            zoom: Zoom::default(),
         }
     }
 
@@ -167,6 +172,14 @@ mod tests {
         for (input, error) in cases {
             assert_eq!(parse_address(input), Err(error), "{input}");
         }
+    }
+
+    #[test]
+    fn reads_the_file_of_an_earlier_version() {
+        let written = r#"{ "id": "0b1c7a3e-5d2f-4a7c-9c1e-2f6d8b4a9e10", "name": "Sales",
+                           "address": "https://erp.example.com/" }"#;
+        let instance: Instance = serde_json::from_str(written).unwrap();
+        assert_eq!(instance.zoom, Zoom::default());
     }
 
     #[test]

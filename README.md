@@ -36,7 +36,8 @@ nobody has used them day to day.
   and so does one tab per account to receive messages.
 - Lists the files you save and shows them in their folder.
 - Turns Odoo's chat notifications into system notifications. A click on one goes
-  to its tab, and the icon shows how many messages are unread.
+  to its tab, the icon shows how many messages are unread, and the list of accounts
+  shows whose they are.
 - Turns the developer mode of Odoo on and off with the bug button or
   `Cmd+Shift+D`. A double click on the button loads the assets too. Like in Odoo,
   it is for the whole account: its other tabs change when they load again.

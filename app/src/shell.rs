@@ -1,7 +1,7 @@
 //! The window and its webviews: one for our interface and one per tab.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -155,6 +155,8 @@ pub enum Request {
 #[derive(Clone, Serialize)]
 pub struct Snapshot {
     pub instances: Vec<Instance>,
+    /// Unread messages of the instances that have any.
+    pub unread: BTreeMap<InstanceId, u32>,
     pub tabs: Vec<Tab>,
     pub active: Option<TabId>,
     /// All tabs, the last one used first.
@@ -183,6 +185,7 @@ impl Shell {
         let finding = active.is_some() && state.finding == active && state.view == View::Page;
         Snapshot {
             instances: state.instances.clone(),
+            unread: state.tabs.unread_by_instance(),
             tabs: state.tabs.list().to_vec(),
             active,
             recent: state.tabs.recent(),

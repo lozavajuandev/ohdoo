@@ -46,6 +46,11 @@ nobody has used them day to day.
 - Turns Odoo's chat notifications into system notifications. A click on one goes
   to its tab, the icon shows how many messages are unread, and the list of accounts
   shows whose they are.
+- Puts an icon in the menu bar of macOS with the number of unread messages, also with
+  the window closed. Its menu says whose they are and goes to that account.
+- Opens with your session on macOS, if you want: menu Ohdoo > Open at Login. Then it
+  starts out of sight, with only its icons, and your messages arrive from the first
+  minute.
 - Turns the developer mode of Odoo on and off with the bug button or
   `Cmd+Shift+D`. A double click on the button loads the assets too. Like in Odoo,
   it is for the whole account: its other tabs change when they load again.

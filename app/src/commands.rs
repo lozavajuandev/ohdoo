@@ -4,7 +4,9 @@
 //! deadlocks on Windows.
 
 use client_core::{
-    AddressError, Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address,
+    AddressError, Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId,
+    agents::{Setup, setup},
+    parse_address,
     record::{Sheet, Shown},
 };
 use tauri::{AppHandle, Manager};
@@ -132,6 +134,17 @@ pub async fn ui_read_record(
     with: Option<InstanceId>,
 ) -> Result<Sheet, Failure> {
     reader::compare(&app, instance, &record, with).await
+}
+
+/// What the person pastes in their AI agent, or runs, to connect it.
+#[tauri::command]
+pub async fn ui_copy_for_agent(app: AppHandle, how: Setup) -> Reply {
+    let program = std::env::current_exe().map_err(text)?;
+    // On Linux an AppImage runs from a folder that changes each time.
+    let image = std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux"));
+    let program = image.map_or(program, Into::into);
+    let copied = setup(&program.to_string_lossy(), how);
+    tab_menu::with_clipboard(&app, |clipboard| clipboard.set_text(copied)).map_err(text)
 }
 
 /// Shows the file in its folder. It never opens it: an Odoo user can attach a

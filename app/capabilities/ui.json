@@ -11,6 +11,8 @@
     "allow-ui-state",
     "allow-ui-add-instance",
     "allow-ui-remove-instance",
+    "allow-ui-change-instance",
+    "allow-ui-move-instance",
     "allow-ui-open-tab",
     "allow-ui-activate-tab",
     "allow-ui-close-tab",

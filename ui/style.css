@@ -108,6 +108,20 @@ li small { color: var(--quiet); }
 #downloads strong { flex: 1; padding: 10px 8px; user-select: text; }
 #downloads small { padding: 6px 10px; }
 #downloads p { color: var(--quiet); }
+li > .edit { flex: 0 0 100%; padding: 4px 8px 16px 27px; }
+li:has(> .edit) { flex-wrap: wrap; }
+.edit fieldset { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 0; border: 0; }
+.edit legend { float: left; margin-right: 6px; color: var(--quiet); }
+.edit [type="radio"] { appearance: none; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--instance); }
+.edit [type="radio"]:checked { outline: 2px solid var(--instance); outline-offset: 2px; }
+.edit [type="radio"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.edit > div { display: flex; gap: 6px; }
+.edit > div > button { padding: 6px 10px; color: var(--quiet); }
+.edit > div > button:first-child { margin-left: -10px; }
+.edit > div > button:hover:not(:disabled) { background: var(--strip); color: var(--text); }
+.edit > div > button:disabled { opacity: .45; }
+.edit > div > button.save { margin-left: auto; background: var(--accent); color: var(--on-accent); font-weight: 550; }
+.edit > div > button.save:hover { background: var(--accent); color: var(--on-accent); }
 li > .remove { padding: 6px 10px; color: var(--quiet); }
 li > .remove:hover, li > .remove[data-sure] { color: var(--danger); }
 label { display: block; margin-bottom: 12px; }

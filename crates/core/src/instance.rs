@@ -51,22 +51,39 @@ pub struct Instance {
     pub sign_in_hosts: BTreeSet<String>,
     #[serde(default)]
     pub zoom: Zoom,
+    /// Which of the [`COLORS`] tells its tabs apart. Earlier versions did not
+    /// write one; [`give_colors`] does.
+    #[serde(default)]
+    pub color: Option<u8>,
+}
+
+/// How many colors the interface has.
+pub const COLORS: u8 = 6;
+
+/// What the person can change of an instance. Not its address: the session of
+/// one server is of no use in another.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Changes {
+    pub name: String,
+    pub color: u8,
 }
 
 impl Instance {
     pub fn new(name: &str, address: Url) -> Self {
-        let name = match name.trim() {
-            "" => address.host_str().unwrap_or_default().to_owned(),
-            name => name.to_owned(),
-        };
         Self {
             id: InstanceId::random(),
-            name,
+            name: name_or_host(name, &address),
             address,
             // Databases on Odoo Online offer "Sign in with Odoo.com".
             sign_in_hosts: BTreeSet::from(["accounts.odoo.com".to_owned()]),
             zoom: Zoom::default(),
+            color: None,
         }
+    }
+
+    pub fn change(&mut self, changes: &Changes) {
+        self.name = name_or_host(&changes.name, &self.address);
+        self.color = Some(changes.color % COLORS);
     }
 
     pub fn owns(&self, url: &Url) -> bool {
@@ -81,6 +98,35 @@ pub fn for_new_tab(instances: &[Instance]) -> Option<&Instance> {
     match instances {
         [only] => Some(only),
         _ => None,
+    }
+}
+
+fn name_or_host(name: &str, address: &Url) -> String {
+    match name.trim() {
+        "" => address.host_str().unwrap_or_default().to_owned(),
+        name => name.to_owned(),
+    }
+}
+
+/// Gives a color to the instances that have none: the least used one. In a list
+/// of an earlier version, that is the one they already showed.
+pub fn give_colors(instances: &mut [Instance]) {
+    for at in 0..instances.len() {
+        if instances[at].color.is_none() {
+            let uses = |color: &u8| {
+                let same = instances.iter().filter(|one| one.color == Some(*color));
+                same.count()
+            };
+            instances[at].color = (0..COLORS).min_by_key(uses);
+        }
+    }
+}
+
+/// Moves an instance to a position, counted without the instance itself.
+pub fn move_instance(instances: &mut Vec<Instance>, id: InstanceId, position: usize) {
+    if let Some(from) = instances.iter().position(|one| one.id == id) {
+        let instance = instances.remove(from);
+        instances.insert(position.min(instances.len()), instance);
     }
 }
 
@@ -180,6 +226,67 @@ mod tests {
                            "address": "https://erp.example.com/" }"#;
         let instance: Instance = serde_json::from_str(written).unwrap();
         assert_eq!(instance.zoom, Zoom::default());
+    }
+
+    fn several(count: usize) -> Vec<Instance> {
+        let address = parse_address("erp.example.com").unwrap();
+        let one = |i| Instance::new(&format!("{i}"), address.clone());
+        (0..count).map(one).collect()
+    }
+
+    fn colors(instances: &[Instance]) -> Vec<u8> {
+        instances.iter().filter_map(|one| one.color).collect()
+    }
+
+    #[test]
+    fn an_instance_keeps_its_color_when_another_one_goes() {
+        let mut instances = several(8);
+        give_colors(&mut instances);
+        // As earlier versions did, by position.
+        assert_eq!(colors(&instances), [0, 1, 2, 3, 4, 5, 0, 1]);
+        instances.remove(1);
+        give_colors(&mut instances);
+        assert_eq!(colors(&instances), [0, 2, 3, 4, 5, 0, 1]);
+        // A new one takes the color that is used the least.
+        instances.retain(|one| one.color != Some(3));
+        instances.extend(several(1));
+        give_colors(&mut instances);
+        assert_eq!(instances.last().unwrap().color, Some(3));
+    }
+
+    #[test]
+    fn changes_the_name_and_the_color() {
+        let mut instance = several(1).remove(0);
+        let before = instance.clone();
+        let changes = |name: &str, color| Changes {
+            name: name.into(),
+            color,
+        };
+        instance.change(&changes("  Sales  ", 4));
+        assert_eq!((instance.name.as_str(), instance.color), ("Sales", Some(4)));
+        instance.change(&changes(" ", 250));
+        assert_eq!(instance.name, "erp.example.com");
+        assert!(instance.color < Some(COLORS));
+        // The profile, and with it the session, stays.
+        assert_eq!((instance.id, instance.address), (before.id, before.address));
+    }
+
+    #[test]
+    fn moves_an_instance_within_the_list() {
+        let mut instances = several(3);
+        let ids: Vec<_> = instances.iter().map(|one| one.id).collect();
+        let order = |instances: &[Instance]| -> Vec<_> {
+            let places = instances
+                .iter()
+                .map(|one| ids.iter().position(|id| *id == one.id));
+            places.flatten().collect()
+        };
+        move_instance(&mut instances, ids[2], 0);
+        assert_eq!(order(&instances), [2, 0, 1]);
+        move_instance(&mut instances, ids[2], 99);
+        assert_eq!(order(&instances), [0, 1, 2]);
+        move_instance(&mut instances, InstanceId::random(), 0);
+        assert_eq!(order(&instances), [0, 1, 2]);
     }
 
     #[test]

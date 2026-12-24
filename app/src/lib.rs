@@ -80,6 +80,8 @@ pub fn run() {
             commands::ui_state,
             commands::ui_add_instance,
             commands::ui_remove_instance,
+            commands::ui_change_instance,
+            commands::ui_move_instance,
             commands::ui_open_tab,
             commands::ui_activate_tab,
             commands::ui_close_tab,

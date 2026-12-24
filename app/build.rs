@@ -16,6 +16,8 @@ fn main() {
         "ui_show",
         "ui_find_in_page",
         "ui_stop_finding",
+        "ui_open_favorite",
+        "ui_remove_favorite",
         "ui_show_download",
         "ui_set_developer_mode",
         "ui_set_preferences",

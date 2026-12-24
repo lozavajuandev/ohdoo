@@ -390,6 +390,12 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             "Buscar una pestaña o instancia",
             "Cmd+Shift+K",
         )?)
+        .item(&item(
+            "favorite",
+            "Add or Remove Favorite",
+            "Agregar o quitar de favoritos",
+            "Cmd+D",
+        )?)
         .separator()
         .item(&item("close-tab", "Close Tab", "Cerrar pestaña", "Cmd+W")?)
         .build()?;

@@ -91,6 +91,8 @@ pub fn run() {
             commands::ui_show,
             commands::ui_find_in_page,
             commands::ui_stop_finding,
+            commands::ui_open_favorite,
+            commands::ui_remove_favorite,
             commands::ui_show_download,
             commands::ui_set_developer_mode,
             commands::ui_set_preferences,

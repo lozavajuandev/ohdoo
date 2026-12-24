@@ -66,7 +66,8 @@ fn count(title: &str) -> Option<(u32, &str)> {
     Some((count.parse().ok()?, rest))
 }
 
-fn plain_title(title: &str) -> &str {
+/// A title without that number.
+pub fn plain_title(title: &str) -> &str {
     count(title).map_or(title, |(_, rest)| rest)
 }
 

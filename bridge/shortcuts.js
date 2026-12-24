@@ -22,6 +22,7 @@
         "Ctrl+Shift+T": "reopen-tab",
         "Ctrl+Shift+K": "find",
         "Ctrl+F": "find-in-page",
+        "Ctrl+D": "favorite",
         "Ctrl+Shift+D": "developer-mode",
         "Ctrl+Shift+S": "hide-tabs",
         "Ctrl+Shift+E": "move-tabs",

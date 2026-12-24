@@ -109,6 +109,17 @@ pub async fn ui_stop_finding(app: AppHandle) -> Reply {
     shell::stop_finding(&app).await.map_err(text)
 }
 
+/// `place` is the one in the list of the state.
+#[tauri::command]
+pub async fn ui_open_favorite(app: AppHandle, place: usize) -> Reply {
+    shell::open_favorite(&app, place).map_err(text)
+}
+
+#[tauri::command]
+pub async fn ui_remove_favorite(app: AppHandle, place: usize) -> Reply {
+    shell::remove_favorite(&app, place).map_err(text)
+}
+
 /// Shows the file in its folder. It never opens it: an Odoo user can attach a
 /// program to a record.
 #[tauri::command]

@@ -125,6 +125,8 @@ li:has(> .edit) { flex-wrap: wrap; }
 .edit [type="radio"]:checked { outline: 2px solid var(--instance); outline-offset: 2px; }
 .edit [type="radio"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .edit small { white-space: normal; margin-top: 4px; }
+.edit > p { margin: 0 0 12px; color: var(--danger); }
+.edit > p:empty { display: none; }
 .edit > div { display: flex; gap: 6px; }
 .edit > div > button { padding: 6px 10px; color: var(--quiet); }
 .edit > div > button:first-child { margin-left: -10px; }

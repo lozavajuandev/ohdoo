@@ -8,10 +8,10 @@ use std::{
 };
 
 use client_core::{
-    Area, Changes, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance, InstanceId, Kind,
-    Preferences, RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom, arrange, decide,
-    for_new_tab, give_colors, glide, has_credentials, is_openable_externally, is_web_link,
-    linked_page, move_instance, wants_tabs,
+    AddressError, Area, Changes, Cover, Decision, DeveloperMode, EDGE, Frame, GLIDE, Instance,
+    InstanceId, Kind, Preferences, RateLimiter, Rest, SavedTab, Session, Tab, TabId, Tabs, Zoom,
+    arrange, decide, for_new_tab, give_colors, glide, has_credentials, is_openable_externally,
+    is_web_link, linked_page, move_instance, wants_tabs,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -630,14 +630,21 @@ pub fn add_instance(app: &AppHandle, instance: Instance) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn change_instance(app: &AppHandle, id: InstanceId, changes: &Changes) -> tauri::Result<()> {
+/// The inner error is of what the person wrote, and then nothing changes.
+pub fn change_instance(
+    app: &AppHandle,
+    id: InstanceId,
+    changes: &Changes,
+) -> tauri::Result<Result<(), AddressError>> {
     let shell = app.state::<Shell>();
     {
         let mut state = shell.lock();
         let Some(instance) = state.instances.iter_mut().find(|one| one.id == id) else {
-            return Ok(());
+            return Ok(Ok(()));
         };
-        instance.change(changes);
+        if let Err(error) = instance.change(changes) {
+            return Ok(Err(error));
+        }
         shell.save_instances(&state)?;
     }
     for tab in shell.snapshot().tabs {
@@ -648,7 +655,7 @@ pub fn change_instance(app: &AppHandle, id: InstanceId, changes: &Changes) -> ta
         }
     }
     changed(app);
-    Ok(())
+    Ok(Ok(()))
 }
 
 /// Each new document of a page needs its mark again.
@@ -881,27 +888,30 @@ fn tab_webview(
     let builder = builder.data_directory(profiles_folder(app)?.join(instance.id.to_string()));
 
     let handle = app.clone();
-    let owner = instance.clone();
-    let builder = builder.on_navigation(move |url| match decide(&owner, url, navigating_frame()) {
-        Decision::Allow => true,
-        Decision::OpenExternally => {
-            if handle.state::<Shell>().allows(id, Request::Open) {
-                open_externally(&handle, url);
-            }
-            false
-        }
-        Decision::Block => false,
-    });
+    let owner = instance.id;
+    let builder =
+        builder.on_navigation(
+            move |url| match judge(&handle, owner, url, navigating_frame()) {
+                Decision::Allow => true,
+                Decision::OpenExternally => {
+                    if handle.state::<Shell>().allows(id, Request::Open) {
+                        open_externally(&handle, url);
+                    }
+                    false
+                }
+                Decision::Block => false,
+            },
+        );
 
-    let owner = instance.clone();
+    let owner = instance.id;
     let builder = builder.on_page_load(move |webview, payload| {
         if payload.event() == PageLoadEvent::Started {
             webview.state::<Shell>().lock().blank.remove(&id);
-            arrived(&webview, &owner, id, payload.url());
+            arrived(&webview, owner, id, payload.url());
         } else {
             read_developer_mode(&webview, id);
         }
-        mark(&webview, owner.id);
+        mark(&webview, owner);
     });
 
     // Links with `target="_blank"`. `window.open` goes through the bridge.
@@ -982,10 +992,17 @@ fn navigating_frame() -> Frame {
     return Frame::Embedded;
 }
 
+/// Asks what the instance allows now: the person can add a sign-in site while its
+/// tabs are open.
+fn judge(app: &AppHandle, instance: InstanceId, url: &Url, frame: Frame) -> Decision {
+    let instance = app.state::<Shell>().instance(instance);
+    instance.map_or(Decision::Block, |instance| decide(&instance, url, frame))
+}
+
 /// A document replaced the page of a tab.
-fn arrived(webview: &Webview, instance: &Instance, id: TabId, url: &Url) {
+fn arrived(webview: &Webview, instance: InstanceId, id: TabId, url: &Url) {
     let app = webview.app_handle();
-    if decide(instance, url, Frame::Main) == Decision::Allow {
+    if judge(app, instance, url, Frame::Main) == Decision::Allow {
         update_tab(app, id, None, Some(url.clone()));
         return;
     }
@@ -995,7 +1012,9 @@ fn arrived(webview: &Webview, instance: &Instance, id: TabId, url: &Url) {
         .tabs
         .get(id)
         .map(|tab| tab.url.clone());
-    let _ = webview.navigate(back.unwrap_or_else(|| instance.address.clone()));
+    if let Some(back) = back {
+        let _ = webview.navigate(back);
+    }
     if app.state::<Shell>().allows(id, Request::Open) {
         open_externally(app, url);
     }

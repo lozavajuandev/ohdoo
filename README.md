@@ -76,7 +76,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 ## Known limits
 
 - "Sign in with Google" is not supported: Google refuses sign-in from embedded
-  views. Use your Odoo user and password.
+  views. Use your Odoo user and password. For Microsoft, Okta and others, edit the
+  account and add the site where you sign in, such as `login.microsoftonline.com`.
+  If a page of the sign-in opens in your browser, add its site too.
 - Passkeys on macOS need an Apple entitlement that the project does not have.
 - Odoo calls may not work on Linux, where WebKitGTK lacks WebRTC.
 - Notifications arrive only while the app is open.

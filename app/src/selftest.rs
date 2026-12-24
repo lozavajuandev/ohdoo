@@ -386,9 +386,15 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         finding(app, first, &home)
     });
     a3.activate()?;
-    report.add("an instance gets another name, color and place", {
-        editing(app, second, &b2)
-    });
+    report.add(
+        "an instance gets another name, color, place and sign-in site",
+        {
+            let spare = Page::open(app, second, &format!("{home}/spare"))?;
+            let outcome = editing(app, second, &spare);
+            shell::close_tab(app, spare.tab).map_err(text)?;
+            outcome
+        },
+    );
     a3.activate()?;
     report.add("the pages of production and test show what they are", {
         marking(app, first, &home, &b2)
@@ -411,7 +417,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
             "const calls = [
                 ['ui_state', {}],
                 ['ui_add_instance', { name: 'x', address: 'x.test' }],
-                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test' } }],
+                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '' } }],
                 ['ui_find_in_page', { text: 'x', step: 0 }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
                 ['plugin:opener|open_url', { url: 'https://x.test' }],
@@ -770,6 +776,40 @@ fn editing(app: &AppHandle, instance: InstanceId, page: &Page) -> Outcome {
     page.run("return (await fetch('/whoami')).text()")
         .and_then(|user| same(user, "user=bob".into()))?;
 
+    // A mistake says so and changes nothing; then it is fixed in the same form.
+    in_row("row.querySelector('.remove').click()")?;
+    in_row(
+        "const form = row.querySelector('form'); form.elements.name.value = 'no';
+         form.elements.hosts.value = '*.example.com'; form.requestSubmit()",
+    )?;
+    wait("the error", || {
+        let error = format!(
+            "document.querySelectorAll('#instances > li')[{at}].querySelector('form > p').textContent !== ''"
+        );
+        (interface.js(&error) == Ok(true.into())).then_some(())
+    })?;
+    same(
+        shell.instance(instance).map(|one| one.name),
+        Some(format!("{PREFIX}renamed")),
+    )?;
+
+    // The tabs that are already open let the new site in.
+    let external = Events::of(app, "opened-externally");
+    let site = "sign-in.invalid";
+    page.js(&format!("location.href = 'https://{site}/before'; 0"))?;
+    wait("the browser", || external.find("", "/before"))?;
+    in_row(&format!(
+        "const form = row.querySelector('form'); form.elements.name.value = '{PREFIX}renamed';
+         form.elements.hosts.value = 'https://{site}/login'; form.requestSubmit()"
+    ))?;
+    wait("the site", || {
+        let hosts = shell.instance(instance)?.sign_in_hosts;
+        (hosts.iter().eq([site])).then_some(())
+    })?;
+    page.js(&format!("location.href = 'https://{site}/after'; 0"))?;
+    thread::sleep(Duration::from_millis(700));
+    same(external.find("", "/after"), None)?;
+
     in_row("row.querySelector('.remove').click()")?;
     in_row("row.querySelector('form > div > button').click()")?;
     wait("the new place", || (place() == Some(at - 1)).then_some(()))
@@ -785,8 +825,11 @@ fn marking(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> O
             name: now.name,
             color: now.color.unwrap_or_default(),
             kind,
+            sign_in_hosts: String::new(),
         };
-        shell::change_instance(app, instance, &changes).map_err(text)
+        shell::change_instance(app, instance, &changes)
+            .map_err(text)?
+            .map_err(|error| format!("{error:?}"))
     };
     let line = |page: &Page| {
         page.js(

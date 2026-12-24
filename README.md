@@ -8,9 +8,11 @@ side by side. Written in Rust, for macOS, Windows and Linux.
 > **Independent project.** It is not affiliated with or endorsed by Odoo S.A.
 > "Odoo" is a trademark of Odoo S.A.
 
-**Status: technical prototype.** There are no releases yet. macOS is the platform
-under development; Windows and Linux are built and tested on every change, but
-nobody has used them day to day.
+**Status: technical prototype.** The only download is a
+[preliminary version](https://github.com/lozavajuandev/ohdoo/releases) for Macs with
+Apple Silicon, older than this code and not notarized by Apple: macOS may refuse to
+open it the first time. macOS is the platform under development; the code also
+builds for Windows and Linux, but nobody has used it there day to day.
 
 ## What it does today
 
@@ -146,8 +148,8 @@ SELFTEST_ODOO=http://localhost:19069,test19 cargo run -p ohdoo --features selfte
 On macOS the keyboard checks need an unlocked screen and the bundled app; they
 report `SKIP` otherwise.
 
-CI tests pull requests on Windows and Linux only, and `main` on macOS too. To test
-a branch on macOS, run `gh workflow run ci.yml --ref <branch>`.
+Run them on your computer before you open a pull request: the checks on GitHub are
+turned off.
 
 ## License
 

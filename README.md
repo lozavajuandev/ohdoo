@@ -46,8 +46,9 @@ nobody has used them day to day.
 - Keeps the pages you add to your favorites with `Cmd+D`: a list,
   a report or a record. They are on this computer, not in Odoo.
 - Finds a tab, a favorite, an account or a closed tab as you type (`Cmd+Shift+K`).
-- Finds a text in the page (`Cmd+F`), also inside the fields of a form. It counts
-  and marks every match, and `nomina` finds `Nómina`.
+- Finds a text in the page (`Cmd+F`) from a small box in its corner, also inside
+  the fields of a form. It counts and marks every match, and `nomina` finds
+  `Nómina`. Hidden tabs stay hidden.
 - Goes back and forward through what you saw in a tab, with `Cmd+[` and `Cmd+]`
   (`Alt` and the arrows on Windows and Linux) or with two fingers on the trackpad
   of a Mac.

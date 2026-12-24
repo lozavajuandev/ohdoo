@@ -56,7 +56,7 @@ pub fn by_name(app: &AppHandle, name: &str) -> tauri::Result<()> {
 /// around the tabs, so it only has a limit.
 #[tauri::command]
 pub async fn shortcut(webview: Webview, action: Action) -> Result<(), String> {
-    if webview.label() != shell::UI {
+    if ![shell::UI, shell::SEEKER].contains(&webview.label()) {
         bridge::sender(&webview, Request::Shortcut)?;
     }
     run(webview.app_handle(), action).map_err(|error| error.to_string())

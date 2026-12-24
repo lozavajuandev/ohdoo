@@ -446,6 +446,12 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             "Modo desarrollador de Odoo",
             "Cmd+Shift+D",
         )?)
+        .item(&item(
+            "inspect",
+            "Fields of the Record",
+            "Campos del registro",
+            "Cmd+Shift+I",
+        )?)
         .separator()
         .item(&item("zoom-in", "Zoom In", "Ampliar", "Cmd+Shift+=")?)
         .item(&item("zoom-in", "Zoom In", "Ampliar", "Cmd+=")?)

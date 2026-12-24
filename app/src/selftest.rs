@@ -417,6 +417,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         in_another_account(app, first, second, &home)
     });
     a3.activate()?;
+    report.add("the fields of a record show next to another account's", {
+        comparing(app, first, second, &home)
+    });
+    a3.activate()?;
     report.add("a favorite opens its page again", {
         favorites(app, first, &home)
     });
@@ -444,6 +448,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
                 ['ui_add_instance', { name: 'x', address: 'x.test' }],
                 ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '' } }],
                 ['ui_find_in_page', { text: 'x', step: 0 }],
+                ['ui_read_record', { instance: 'x', record: { of: { model: 'res.users' }, id: 1 }, with: null }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
                 ['plugin:opener|open_url', { url: 'https://x.test' }],
                 ['plugin:notification|notify', { options: { title: 'x' } }],
@@ -965,6 +970,96 @@ fn in_another_account(app: &AppHandle, from: InstanceId, to: InstanceId, home: &
     copy.run("return (await fetch('/whoami')).text()")
         .and_then(|user| same(user, "user=bob".into()))?;
     shell::close_tabs(app, &[source.tab, copy.tab]).map_err(text)
+}
+
+/// Alice's order next to Bob's, from the menu of the tab to the screen.
+fn comparing(app: &AppHandle, first: InstanceId, second: InstanceId, home: &str) -> Outcome {
+    use crate::{
+        reader::{self, Failure, Refusal},
+        tab_menu::{Entry, run},
+    };
+    use client_core::record::{Of, Shown};
+    use tauri::async_runtime::block_on;
+
+    let shell = app.state::<Shell>();
+    let page = Page::open(app, first, &format!("{home}/odoo/sales/7"))?;
+    let on_screen = |label: String| -> Outcome<Page> {
+        Ok(Page {
+            app: app.clone(),
+            tab: page.tab,
+            webview: app.get_webview(&label).ok_or("no such view")?,
+        })
+    };
+    let interface = on_screen(shell::UI.into())?;
+    let rows = || {
+        interface.js(
+            "[...document.querySelectorAll('#record:not([hidden]) tbody tr')]
+             .map((row) => [...row.cells].map((cell) => cell.innerText.replace(/\\s+/g, ' ').trim()).join('|')).join('\\n')",
+        )
+    };
+    let shows = |what: &str, expected: &str| {
+        let mut seen = Ok(Value::Null);
+        wait(what, || {
+            seen = rows();
+            (seen == Ok(expected.into())).then_some(())
+        })
+        .map_err(|error| format!("{error}; {seen:?}"))
+    };
+    block_on(run(app, Entry::CompareWith(second), page.tab)).map_err(text)?;
+    same(shell.snapshot().view, View::Record)?;
+    // The text of the other person stays text.
+    let lines = "Lines order_line one2many · sale.order.line|Desk Lamp|Desk Lamp";
+    let note = "Note note text|—|<b id=injected>call</b>";
+    shows("what differs", &format!("{lines}\n{note}"))?;
+    same(
+        interface.js("[...document.querySelectorAll('#record [data-alone]')].map((one) => one.textContent).join()")?,
+        "Lamp,Lamp".into(),
+    )?;
+    interface.js("document.querySelector('#record [type=checkbox]').click(); 0")?;
+    let name = "Reference name char|S00007|S00007";
+    shows("every field", &format!("{lines}\n{note}\n{name}"))?;
+
+    // The page that asks may do nothing here, and it is no tab.
+    let asks = on_screen(reader::label(first))?;
+    asks.run(
+        "const answer = await window.__TAURI_INTERNALS__?.invoke('ui_state').then(() => 'open', () => 'closed');
+         return [location.pathname, answer ?? 'closed'].join()",
+    )
+    .and_then(|answer| same(answer, "/web/health,closed".into()))?;
+    asks.js("location.href = '/login?user=mallory'; 0")?;
+    thread::sleep(Duration::from_millis(300));
+    same(asks.js("location.pathname")?, "/web/health".into())?;
+
+    menu_key(app, "I", true, "inspect")?;
+    wait("the page", || {
+        (shell.snapshot().view == View::Page).then_some(())
+    })?;
+    menu_key(app, "I", true, "inspect")?;
+    shows(
+        "the fields alone",
+        "Lines order_line one2many · sale.order.line|Desk Lamp\nNote note text|—\nReference name char|S00007",
+    )?;
+
+    // One that is not there, a screen without records and nobody signed in.
+    let ask = |of: Of, id, instance| {
+        let record = Shown { of, id };
+        block_on(reader::compare(app, instance, &record, None))
+    };
+    let missing = ask(Of::Model("sale.order".into()), 8, first).map_err(|e| format!("{e:?}"))?;
+    same((missing.left, missing.lines.len()), (None, 0))?;
+    same(ask(Of::Action("discuss".into()), 7, first).is_err(), true)?;
+    let third = instance(app, "three", home)?;
+    let refusal = Refusal::SignedOut;
+    same(
+        ask(Of::Action("sales".into()), 7, third),
+        Err(Failure {
+            instance: third,
+            refusal,
+        }),
+    )?;
+    block_on(shell::remove_instance(app, third)).map_err(text)?;
+    same(app.get_webview(&reader::label(third)).is_none(), true)?;
+    shell::close_tab(app, page.tab).map_err(text)
 }
 
 fn favorites(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {

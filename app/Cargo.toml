@@ -34,6 +34,11 @@ tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["sync", "time"] }
 url = "2"
 
+[target.'cfg(unix)'.dependencies]
+# The same folders as Tauri, for the part of the program that starts without it.
+dirs = "7"
+tokio = { version = "1", features = ["io-util", "net"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"

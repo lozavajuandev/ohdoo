@@ -86,6 +86,11 @@ pub fn run(app: &AppHandle, report: &mut Report, target: &str) -> Outcome {
         one_order(app, admin_id, demo_id, &admin)
     });
 
+    #[cfg(unix)]
+    report.add("an AI agent uses every tool", {
+        super::agents::tools(app, admin_id, demo_id)
+    });
+
     report.add("the developer mode keeps what was being written", {
         developer_mode(app, admin_id, home, &admin)
     });

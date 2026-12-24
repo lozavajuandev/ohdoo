@@ -31,6 +31,8 @@ nobody has used them day to day.
   the same record in another account, to see what changed between production and test:
   `Cmd+Shift+I`, or right-click its tab. A line of an order that changed is marked,
   and a click on it goes on into its own fields. It only reads.
+- Connects your AI agent, such as Claude Code, Cursor or Codex, to the accounts you
+  choose, so that you can ask it about your Odoo. See [AI agents](#ai-agents).
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
   edge of the window. Hidden, nothing of them stays in sight (on Linux, a thin
   edge). They slide in and out. On the left the page makes room for them, so
@@ -66,6 +68,24 @@ It shows Odoo with the web engine of the system (WebKit on macOS, WebView2 on
 Windows, WebKitGTK on Linux), so there is no second Chromium to download or
 update. It runs against Odoo 18, 19 and 20.
 
+## AI agents
+
+Ohdoo is a server of the [Model Context Protocol](https://modelcontextprotocol.io),
+which most agents speak. With your session and your permissions they can look for
+records, read them, add them up by group, compare one in two accounts, see which page
+you have in front and open a record in a tab. They cannot change anything in Odoo. For
+macOS and Linux; not on Windows yet.
+
+1. In the list of accounts, edit one and turn on "AI agents can read it". It is off
+   for every account until you do.
+2. Under the list, copy the command for Claude Code and run it, or copy the
+   configuration and paste it where your agent keeps its own.
+3. Ask, with the app open: "how much did we sell each month this year?", "what is
+   different in this order between production and test?".
+
+The list also shows the last things that agents asked for. What they read goes to the
+company that runs the model, so think about which accounts you share.
+
 ## Security
 
 - Odoo pages can call four commands (five on Windows and Linux, where shortcuts
@@ -76,6 +96,11 @@ update. It runs against Odoo 18, 19 and 20.
   page of its own, which has no code of Odoo and no permission in the app. The app has
   no way to write in Odoo, and it leaves out fields that look like a password or a
   token.
+- AI agents reach the app through a socket that only your user can open, and only while
+  you share an account. They ask through the same reader, which cannot write. They get no
+  passwords, tokens or files, nor the models where Odoo keeps keys, not even with a
+  search. What a record says can still try to fool an agent: it could then read other
+  records of the accounts you share, and what it does with them depends on that agent.
 - The app never reads or stores your password. Cookies stay in the profile of
   each account, and removing the account deletes them.
 - The addresses and titles of your open tabs are saved on your disk, in a file

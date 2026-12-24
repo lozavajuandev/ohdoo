@@ -57,6 +57,9 @@ pub struct Instance {
     pub color: Option<u8>,
     #[serde(default)]
     pub kind: Kind,
+    /// Whether AI agents may read it. Nobody's business until the person says so.
+    #[serde(default)]
+    pub agents: bool,
 }
 
 /// What a mistake costs there. Each kind but the first one shows in its pages.
@@ -83,6 +86,7 @@ pub struct Changes {
     pub kind: Kind,
     /// As the person writes them; see [`parse_hosts`].
     pub sign_in_hosts: String,
+    pub agents: bool,
 }
 
 impl Instance {
@@ -96,6 +100,7 @@ impl Instance {
             zoom: Zoom::default(),
             color: None,
             kind: Kind::default(),
+            agents: false,
         }
     }
 
@@ -105,6 +110,7 @@ impl Instance {
         self.name = name_or_host(&changes.name, &self.address);
         self.color = Some(changes.color % COLORS);
         self.kind = changes.kind;
+        self.agents = changes.agents;
         Ok(())
     }
 
@@ -336,10 +342,13 @@ mod tests {
             color,
             kind: Kind::Production,
             sign_in_hosts: "accounts.odoo.com".into(),
+            agents: true,
         };
+        assert!(!instance.agents);
         instance.change(&changes("  Sales  ", 4)).unwrap();
         assert_eq!((instance.name.as_str(), instance.color), ("Sales", Some(4)));
         assert_eq!(instance.kind, Kind::Production);
+        assert!(instance.agents);
         instance.change(&changes(" ", 250)).unwrap();
         assert_eq!(instance.name, "erp.example.com");
         assert!(instance.color < Some(COLORS));

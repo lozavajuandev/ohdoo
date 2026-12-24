@@ -116,7 +116,9 @@ fn records(user: &str, path: &str, params: &Value) -> Value {
             "order_line": { "type": "one2many", "string": "Lines", "store": true, "relation": "sale.order.line" },
         }),
         "/web/dataset/call_kw/sale.order/search_read"
-            if params["args"] == json!([[["id", "in", [7]]]]) =>
+            if params["args"][0][0][2]
+                .as_array()
+                .is_some_and(|ids| ids.contains(&json!(7))) =>
         {
             let mut order = json!({
                 "id": 7, "display_name": "S00007", "create_date": "2026-01-02 10:00:00", "write_date": changed,

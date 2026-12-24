@@ -1,4 +1,6 @@
 mod actions;
+#[cfg(unix)]
+mod agents;
 mod bridge;
 #[cfg(target_os = "macos")]
 #[cfg_attr(feature = "selftest", allow(dead_code))]
@@ -8,6 +10,8 @@ mod downloads;
 #[cfg(target_os = "macos")]
 mod macos;
 mod reader;
+#[cfg(unix)]
+mod relay;
 #[cfg(feature = "selftest")]
 mod selftest;
 mod shell;
@@ -59,6 +63,17 @@ fn listen(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What `ohdoo mcp` does, instead of opening the app.
+pub fn relay() -> std::process::ExitCode {
+    #[cfg(unix)]
+    return relay::run();
+    #[cfg(not(unix))]
+    {
+        eprintln!("Ohdoo does not connect with AI agents on Windows yet.");
+        std::process::ExitCode::FAILURE
+    }
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     // A link starts a second copy there, which hands it to this one and leaves.
@@ -95,6 +110,7 @@ pub fn run() {
             commands::ui_open_favorite,
             commands::ui_remove_favorite,
             commands::ui_read_record,
+            commands::ui_copy_for_agent,
             commands::ui_show_download,
             commands::ui_set_developer_mode,
             commands::ui_set_preferences,
@@ -108,6 +124,8 @@ pub fn run() {
         .manage(tab_menu::TabMenu::default())
         .on_menu_event(|app, event| tab_menu::chosen(app, event.id().as_ref()))
         .setup(|app| {
+            #[cfg(unix)]
+            app.manage(agents::Agents::default());
             shell::start(app.handle())?;
             #[cfg(all(target_os = "macos", not(feature = "selftest")))]
             browser::remember(app.handle());

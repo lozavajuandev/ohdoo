@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+use client_core::agents::{self, GroupRecords};
 use client_core::{
     Instance, InstanceId,
     record::{self, ATTRIBUTES, Fields, Of, Reading, Sheet, Shown, is_name, sheet},
@@ -88,6 +90,67 @@ impl Read {
         context["active_test"] = false.into();
         let kwargs = json!({ "fields": fields, "context": context });
         Self::of_model(model, "search_read", domain, kwargs)
+    }
+
+    /// `page` says how many, and how many to skip.
+    #[cfg(unix)]
+    pub fn search(
+        model: &str,
+        domain: &Value,
+        fields: &[String],
+        order: Option<&str>,
+        (limit, offset): (u64, u64),
+        context: &Value,
+    ) -> Result<Self, Refusal> {
+        let kwargs = json!({
+            "domain": domain, "fields": fields, "limit": limit, "offset": offset,
+            "order": order, "context": context,
+        });
+        Self::of_model(model, "search_read", json!([]), kwargs)
+    }
+
+    #[cfg(unix)]
+    pub fn count(model: &str, domain: &Value, context: &Value) -> Result<Self, Refusal> {
+        let kwargs = json!({ "context": context });
+        Self::of_model(model, "search_count", json!([domain]), kwargs)
+    }
+
+    /// The models that the person may read. The list itself is only for administrators.
+    #[cfg(unix)]
+    pub fn models(context: &Value) -> Result<Self, Refusal> {
+        let kwargs = json!({ "context": context });
+        Self::of_model("ir.model", "get_available_models", json!([]), kwargs)
+    }
+
+    /// How many records there are in each group, and what they add up to.
+    #[cfg(unix)]
+    pub fn groups(asked: &GroupRecords, described: &Described) -> Result<Self, Refusal> {
+        let GroupRecords {
+            model,
+            domain,
+            group_by,
+            totals,
+            limit,
+            order,
+            ..
+        } = asked;
+        let context = &described.context;
+        if agents::groups_with_format(described.version) {
+            let mut aggregates = totals.clone();
+            aggregates.push("__count".into());
+            let kwargs = json!({
+                "domain": domain, "groupby": group_by, "aggregates": aggregates,
+                "limit": limit, "order": order, "context": context,
+            });
+            return Self::of_model(model, "formatted_read_group", json!([]), kwargs);
+        }
+        let order = order.as_deref();
+        let order = order.map(|order| agents::order_of_before(order, totals));
+        let kwargs = json!({
+            "domain": domain, "groupby": group_by, "fields": totals, "lazy": false,
+            "limit": limit, "orderby": order.unwrap_or_default(), "context": context,
+        });
+        Self::of_model(model, "read_group", json!([]), kwargs)
     }
 
     /// The action behind a name in an address.
@@ -248,22 +311,41 @@ pub async fn tidy(app: AppHandle) {
     }
 }
 
-/// The fields of a model, and the language of the person: what they read should look
-/// like what they see.
-async fn described(
+/// The fields of a model as an account has them.
+pub struct Described {
+    pub fields: Fields,
+    /// The language and the time zone of the person: what they read should look like
+    /// what they see.
+    pub context: Value,
+    /// Of Odoo, such as 19.
+    #[cfg(unix)]
+    pub version: u64,
+}
+
+pub async fn described(
     app: &AppHandle,
     instance: InstanceId,
     model: &str,
-) -> Result<(Fields, Value), Refusal> {
+) -> Result<Described, Refusal> {
     let reads = [Read::session(), Read::fields(model)?];
     let mut answers = read(app, instance, &reads).await?.into_iter();
     let (Some(session), Some(fields)) = (answers.next(), answers.next()) else {
         return Err(Refusal::Unreachable);
     };
     let session = session?;
-    let language = session["user_context"]["lang"].as_str();
-    let context = language.map_or_else(|| json!({}), |language| json!({ "lang": language }));
-    Ok((parsed(fields?)?, context))
+    let mut context = json!({});
+    for name in ["lang", "tz"] {
+        if let Some(value) = session["user_context"][name].as_str() {
+            context[name] = value.into();
+        }
+    }
+    Ok(Described {
+        fields: parsed(fields?)?,
+        context,
+        // Odoo Online says `saas~18.3`.
+        #[cfg(unix)]
+        version: agents::version(&session["server_version_info"][0]),
+    })
 }
 
 fn parsed<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Refusal> {
@@ -289,7 +371,8 @@ pub async fn record(
     model: &str,
     id: u64,
 ) -> Result<Reading, Refusal> {
-    let (fields, context) = described(app, instance, model).await?;
+    let described = described(app, instance, model).await?;
+    let (fields, context) = (described.fields, described.context);
     let wanted = record::to_read(&fields);
     let found = Read::records(model, &[id], &wanted, &context)?;
     let found: Vec<Map<String, Value>> = parsed(read_one(app, instance, found).await?)?;

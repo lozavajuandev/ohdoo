@@ -142,6 +142,21 @@ select { appearance: none; font: inherit; color: inherit; background: linear-gra
 #add > button { padding: 8px 16px; background: var(--accent); color: var(--on-accent); font-weight: 550; }
 #add > button:disabled { opacity: .6; }
 
+.edit > .check { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 7px; margin-block: 16px; }
+.edit > .check input { grid-area: 1 / 1; width: auto; margin: 0; accent-color: var(--accent); }
+.edit > .check span { margin: 0; color: var(--text); }
+.edit > .check small { grid-column: 2; }
+#agents { margin-top: 40px; }
+#agents p { margin: 0 0 12px; color: var(--quiet); }
+#agents p:empty { display: none; }
+#agents div { display: flex; flex-wrap: wrap; gap: 8px; }
+#agents button { padding: 7px 12px; border: 1px solid var(--line); }
+#agents button:hover { background: var(--strip); }
+#agents ul { margin: 16px 0 0; }
+#agents li { gap: 10px; padding: 7px 0; }
+#agents strong { flex: 1; font-weight: 400; user-select: text; }
+#agents li[data-failed] strong { color: var(--quiet); }
+
 /* Hidden tabs stay hidden here too: the page they came from is one key away. */
 [data-view="record"][data-hidden] header { display: none; }
 #record > * { width: min(1120px, 100%); }

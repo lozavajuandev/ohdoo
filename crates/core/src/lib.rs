@@ -13,7 +13,7 @@ pub mod zoom;
 
 pub use debug::DeveloperMode;
 pub use instance::{
-    AddressError, Changes, Instance, InstanceId, for_new_tab, give_colors, move_instance,
+    AddressError, Changes, Instance, InstanceId, Kind, for_new_tab, give_colors, move_instance,
     parse_address,
 };
 pub use layout::{Area, Cover, EDGE, GLIDE, Preferences, TabsSide, arrange, glide, wants_tabs};

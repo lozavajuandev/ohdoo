@@ -390,6 +390,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         editing(app, second, &b2)
     });
     a3.activate()?;
+    report.add("the pages of production and test show what they are", {
+        marking(app, first, &home, &b2)
+    });
+    a3.activate()?;
     #[cfg(target_os = "macos")]
     report.add("the menu speaks the language of the interface", {
         menu_language(app, &a3)
@@ -407,7 +411,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
             "const calls = [
                 ['ui_state', {}],
                 ['ui_add_instance', { name: 'x', address: 'x.test' }],
-                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0 } }],
+                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test' } }],
                 ['ui_find_in_page', { text: 'x', step: 0 }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
                 ['plugin:opener|open_url', { url: 'https://x.test' }],
@@ -769,6 +773,58 @@ fn editing(app: &AppHandle, instance: InstanceId, page: &Page) -> Outcome {
     in_row("row.querySelector('.remove').click()")?;
     in_row("row.querySelector('form > div > button').click()")?;
     wait("the new place", || (place() == Some(at - 1)).then_some(()))
+}
+
+fn marking(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> Outcome {
+    use client_core::{Changes, Kind};
+    let shell = app.state::<Shell>();
+    let page = Page::open(app, instance, &format!("{home}/marked"))?;
+    let set = |kind: Kind| {
+        let now = shell.instance(instance).ok_or("no instance")?;
+        let changes = Changes {
+            name: now.name,
+            color: now.color.unwrap_or_default(),
+            kind,
+        };
+        shell::change_instance(app, instance, &changes).map_err(text)
+    };
+    let line = |page: &Page| {
+        page.js(
+            "{ const line = document.querySelector('ohdoo-kind');
+               const box = line?.getBoundingClientRect();
+               line ? [getComputedStyle(line).backgroundColor, box.top, box.left, box.height, box.width === innerWidth,
+                       document.elementFromPoint(20, 1) === line].join() : 'none' }",
+        )
+    };
+    let shows = |expected: &str| {
+        let mut seen = Value::Null;
+        wait("the line", || {
+            seen = line(&page).ok()?;
+            (seen == expected).then_some(())
+        })
+        .map_err(|error| format!("{error} {expected}: {seen}"))
+    };
+    let production = "rgb(217, 45, 32),0,0,4,true,false";
+    shows("none")?;
+    set(Kind::Production)?;
+    shows(production)?;
+    same(line(other)?, "none".into())?;
+    // Also in the next document, and in a new tab.
+    page.js("window.__old = true; location.href = '/another'; 0")?;
+    wait("the other page", || {
+        (page.js("!window.__old && document.readyState") == Ok("complete".into())).then_some(())
+    })?;
+    shows(production)?;
+    let new = Page::open(app, instance, &format!("{home}/new"))?;
+    wait("the line in a new tab", || {
+        (line(&new) == Ok(production.into())).then_some(())
+    })?;
+    shell::close_tab(app, new.tab).map_err(text)?;
+    set(Kind::Test)?;
+    shows("rgb(21, 112, 205),0,0,4,true,false")?;
+    set(Kind::Unmarked)?;
+    shows("none")?;
+    shell::close_tab(app, page.tab).map_err(text)
 }
 
 #[cfg(target_os = "macos")]

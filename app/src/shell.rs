@@ -10,8 +10,10 @@ use std::{
 use client_core::{
     AddressError, Area, Changes, Cover, Decision, DeveloperMode, EDGE, Favorite, Favorites, Frame,
     GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SEEK, SavedTab, Session,
-    Tab, TabId, Tabs, Zoom, arrange, corner, decide, for_new_tab, give_colors, glide,
-    has_credentials, is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
+    Tab, TabId, Tabs, Zoom,
+    agents::Log,
+    arrange, corner, decide, for_new_tab, give_colors, glide, has_credentials,
+    is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
     record::{self, Shown},
     wants_tabs,
 };
@@ -123,8 +125,17 @@ struct State {
     /// Which tab each notification came from, the latest last.
     notices: VecDeque<(i32, TabId, InstanceId)>,
     badge: u32,
+    agents: Agents,
     #[cfg(target_os = "macos")]
     hidden: Hidden,
+}
+
+/// What the person sees of the AI agents they connected.
+#[derive(Clone, Default, Serialize)]
+pub struct Agents {
+    asked: Log<InstanceId>,
+    /// The app could not make the socket where they ask.
+    out: bool,
 }
 
 /// Whether the person hid the app. The system uncovers it to hand over a link,
@@ -201,6 +212,8 @@ pub struct Snapshot {
     /// it again.
     pub finding: Option<u32>,
     pub inspected: Option<Inspected>,
+    /// `None` where they cannot connect.
+    pub agents: Option<Agents>,
     /// The window buttons of macOS sit on top of our interface.
     pub window_buttons: bool,
 }
@@ -244,6 +257,7 @@ impl Shell {
             revealed: state.revealed,
             finding: finding.then_some(state.finds),
             inspected: state.inspected.clone(),
+            agents: cfg!(unix).then(|| state.agents.clone()),
             window_buttons: state.window_buttons,
         }
     }
@@ -356,6 +370,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
     app.manage(reader::Readers::default());
     tauri::async_runtime::spawn(reader::tidy(app.clone()));
+    #[cfg(unix)]
+    crate::agents::update(app);
     // The self-test brings the tabs out by itself, with the cursor anywhere,
     // and the watcher would hide them while it measures.
     if WATCH_CURSOR && cfg!(not(feature = "selftest")) {
@@ -741,6 +757,8 @@ pub fn change_instance(
             mark(&webview, id);
         }
     }
+    #[cfg(unix)]
+    crate::agents::update(app);
     changed(app);
     Ok(Ok(()))
 }
@@ -756,6 +774,18 @@ fn mark(webview: &Webview, id: InstanceId) {
     if let Ok(kind) = serde_json::to_string(&kind) {
         let _ = webview.eval(format!("({MARK})({kind})"));
     }
+}
+
+#[cfg(unix)]
+pub fn note_agent(app: &AppHandle, entry: client_core::agents::Entry<InstanceId>) {
+    app.state::<Shell>().lock().agents.asked.note(entry);
+    changed(app);
+}
+
+#[cfg(unix)]
+pub fn set_agents_out(app: &AppHandle, out: bool) {
+    app.state::<Shell>().lock().agents.out = out;
+    changed(app);
 }
 
 pub fn reorder_instance(app: &AppHandle, id: InstanceId, position: usize) -> tauri::Result<()> {
@@ -808,6 +838,8 @@ pub async fn remove_instance(app: &AppHandle, id: InstanceId) -> tauri::Result<(
         shell.save_favorites(&state)?;
         shell.save_instances(&state)?;
     }
+    #[cfg(unix)]
+    crate::agents::update(app);
     changed(app);
     reader::close(app, id);
     // Odoo's service worker can keep the profile in use long after its tabs are

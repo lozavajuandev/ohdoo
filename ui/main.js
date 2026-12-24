@@ -1,3 +1,4 @@
+import { agentsView } from "./agents.js";
 import { recordView } from "./record.js";
 
 const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
@@ -12,6 +13,20 @@ const TEXT = {
         kindHint: "Production and test show a line on the top edge of every page.",
         hosts: "Sites to sign in",
         hostsHint: "Only if you sign in through another site. With Microsoft it is login.microsoftonline.com. Google does not let you sign in from an app like this one.",
+        agentsRead: "AI agents can read it",
+        agentsReadHint: "With your session and permissions, and without changing anything. What they read goes to the company of the agent.",
+        agents: {
+            title: "AI agents", about: "Connect an agent, such as Claude, Cursor or Codex, to ask about your Odoo. It can look for records, read them, add them up and compare them, only in the instances you choose.",
+            first: "To start, edit an instance and turn on “AI agents can read it”.",
+            out: "Ohdoo could not open the door for the agents. Close and open the app to try again.",
+            command: "Copy the command for Claude Code", config: "Copy the configuration for others", copied: "Copied",
+            shared: "open to agents", someone: "An agent", failed: "no answer",
+            tools: {
+                list_accounts: "Listed the instances", current_page: "Looked at the page in front", find_models: "Looked for a model",
+                describe_model: "Read the fields", search_records: "Searched", read_records: "Read",
+                group_records: "Added up", compare_record: "Compared", show_record: "Opened",
+            },
+        },
         left: "Tabs on the left", top: "Tabs on top", hide: "Hide the tabs", show: "Keep the tabs in sight",
         empty: "Write the address of your Odoo.", invalid: "That address is not valid.",
         insecure_http: "That address is not encrypted. Use https://, or localhost for tests.",
@@ -59,6 +74,20 @@ const TEXT = {
         kindHint: "Producción y pruebas muestran una línea en el borde superior de cada página.",
         hosts: "Sitios para iniciar sesión",
         hostsHint: "Solo si inicias sesión a través de otro sitio. Con Microsoft es login.microsoftonline.com. Google no deja iniciar sesión desde una app como esta.",
+        agentsRead: "Los agentes de IA pueden leerla",
+        agentsReadHint: "Con tu sesión y tus permisos, y sin cambiar nada. Lo que leen llega a la empresa del agente.",
+        agents: {
+            title: "Agentes de IA", about: "Conecta un agente, como Claude, Cursor o Codex, para preguntarle por tu Odoo. Puede buscar registros, leerlos, sumarlos y compararlos, solo en las instancias que elijas.",
+            first: "Para empezar, edita una instancia y activa «Los agentes de IA pueden leerla».",
+            out: "Ohdoo no pudo abrir la puerta para los agentes. Cierra y abre la app para intentarlo de nuevo.",
+            command: "Copiar el comando para Claude Code", config: "Copiar la configuración para otros", copied: "Copiado",
+            shared: "abierta a los agentes", someone: "Un agente", failed: "sin respuesta",
+            tools: {
+                list_accounts: "Listó las instancias", current_page: "Miró la página de delante", find_models: "Buscó un modelo",
+                describe_model: "Leyó los campos", search_records: "Buscó", read_records: "Leyó",
+                group_records: "Sumó", compare_record: "Comparó", show_record: "Abrió",
+            },
+        },
         left: "Pestañas a la izquierda", top: "Pestañas arriba", hide: "Ocultar las pestañas", show: "Dejar las pestañas a la vista",
         empty: "Escribe la dirección de tu Odoo.", invalid: "Esa dirección no es válida.",
         insecure_http: "Esa dirección no va cifrada. Usa https://, o localhost para pruebas.",
@@ -170,7 +199,7 @@ function instanceElement(instance, position, { instances: all, unread }) {
         name.append(kind);
     }
     const address = document.createElement("small");
-    address.textContent = new URL(instance.address).host;
+    address.textContent = [new URL(instance.address).host, instance.agents && text.agents.shared].filter(Boolean).join(" · ");
     open.append(name, address);
     if (unread[instance.id]) {
         const count = document.createElement("small");
@@ -231,7 +260,12 @@ function editorElement(instance, position, all) {
     const hosts = labelled(text.hosts, document.createElement("input"));
     Object.assign(hosts.field, { name: "hosts", autocomplete: "off", autocapitalize: "off", spellcheck: false });
     hosts.field.value = instance.sign_in_hosts.join(", ");
-    for (const [{ label }, words] of [[kind, text.kindHint], [hosts, text.hostsHint]]) {
+    const agents = labelled(text.agentsRead, document.createElement("input"));
+    agents.label.className = "check";
+    Object.assign(agents.field, { type: "checkbox", name: "agents", checked: instance.agents });
+    // Nothing to choose where they cannot connect.
+    agents.label.hidden = !listed.agents;
+    for (const [{ label }, words] of [[kind, text.kindHint], [hosts, text.hostsHint], [agents, text.agentsReadHint]]) {
         const hint = document.createElement("small");
         hint.textContent = words;
         label.append(hint);
@@ -250,15 +284,16 @@ function editorElement(instance, position, all) {
     down.disabled = position === all.length - 1;
     const actions = document.createElement("div");
     actions.append(up, down, button("", text.cancel, closeEditor), save);
-    form.append(name.label, colors, kind.label, hosts.label, error, actions);
+    form.append(name.label, colors, kind.label, hosts.label, agents.label, error, actions);
     form.addEventListener("submit", async (event) => {
         event.preventDefault();
-        const { name, color, kind, hosts } = form.elements;
+        const { name, color, kind, hosts, agents } = form.elements;
         const changes = {
             name: name.value,
             color: Number(color.value),
             kind: kind.value,
             sign_in_hosts: hosts.value,
+            agents: agents.checked,
         };
         try {
             await invoke("ui_change_instance", { instance: instance.id, changes });
@@ -281,7 +316,7 @@ function closeEditor() {
     drawInstances();
 }
 
-/** The instances and their unread messages, as they were drawn last. */
+/** The instances and what the view says of them, as they were drawn last. */
 let listed;
 function drawInstances() {
     const rows = listed.instances.map((instance, position) => instanceElement(instance, position, listed));
@@ -395,6 +430,7 @@ function describe(element, label) {
     element.title = element.ariaLabel = label;
 }
 
+const drawAgents = agentsView({ language, text, button });
 const drawRecord = recordView({ language, text, button, kindName });
 
 let drawnInstances;
@@ -440,7 +476,8 @@ function draw(state) {
     $("#saved").hidden = state.downloads.length === 0;
     $("#saved").toggleAttribute("data-running", state.downloads.some(({ status }) => status === "running"));
     $("#home h1").hidden = state.instances.length === 0;
-    listed = { instances: state.instances, unread: state.unread };
+    drawAgents(state);
+    listed = { instances: state.instances, unread: state.unread, agents: Boolean(state.agents) };
     const instances = JSON.stringify(listed);
     if (instances !== drawnInstances) {
         drawnInstances = instances;

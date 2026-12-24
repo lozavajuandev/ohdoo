@@ -7,6 +7,8 @@
 //! disposable Odoo that has the Contacts and Discuss apps and the users
 //! `admin` and `demo` with their default passwords. It writes to that database.
 
+#[cfg(unix)]
+mod agents;
 mod odoo;
 mod server;
 
@@ -420,6 +422,20 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     report.add("the fields of a record show next to another account's", {
         comparing(app, first, second, &home)
     });
+    #[cfg(unix)]
+    report.add(
+        "an AI agent reads what the person shares and nothing else",
+        {
+            agents::permission(app, first, second).and_then(|()| {
+                let interface = Page {
+                    app: app.clone(),
+                    tab: a3.tab,
+                    webview: app.get_webview(shell::UI).ok_or("no interface")?,
+                };
+                agents::on_screen(app, &interface)
+            })
+        },
+    );
     a3.activate()?;
     report.add("a favorite opens its page again", {
         favorites(app, first, &home)
@@ -446,7 +462,8 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
             "const calls = [
                 ['ui_state', {}],
                 ['ui_add_instance', { name: 'x', address: 'x.test' }],
-                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '' } }],
+                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '', agents: true } }],
+                ['ui_copy_for_agent', { how: 'command' }],
                 ['ui_find_in_page', { text: 'x', step: 0 }],
                 ['ui_read_record', { instance: 'x', record: { of: { model: 'res.users' }, id: 1 }, with: null }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
@@ -1262,6 +1279,7 @@ fn marking(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> O
             color: now.color.unwrap_or_default(),
             kind,
             sign_in_hosts: String::new(),
+            agents: now.agents,
         };
         shell::change_instance(app, instance, &changes)
             .map_err(text)?

@@ -45,8 +45,12 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSResponder", "NSView", "NSWindow", "NSEvent", "NSApplication", "NSMenu", "NSMenuItem", "NSButton", "NSControl", "NSGraphics", "NSAlert", "NSBitmapImageRep", "NSImageRep", "NSWorkspace", "objc2-core-graphics"] }
 objc2-core-foundation = "0.3"
 objc2-core-graphics = { version = "0.3", features = ["CGWindow", "CGImage"] }
-objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSDate", "NSData", "NSDictionary", "NSGeometry", "NSUUID", "NSBundle", "NSLocale", "NSURL", "NSString"] }
+objc2-foundation = { version = "0.3", features = ["block2", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSDate", "NSData", "NSDictionary", "NSGeometry", "NSUUID", "NSBundle", "NSLocale", "NSURL", "NSString"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKNavigationAction", "WKFrameInfo", "WKNavigationDelegate", "WKWebsiteDataStore", "WKWebsiteDataRecord", "block2"] }
+
+objc2-service-management = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
+# The icon in the menu bar. Elsewhere it would bring another library to install.
+tauri = { version = "2.13", features = ["tray-icon"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

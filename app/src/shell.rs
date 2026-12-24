@@ -381,7 +381,13 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     // On macOS the content reaches the top edge and the tabs share the title bar.
     let configs = &app.config().app.windows;
     let config = configs.first().ok_or(tauri::Error::WindowNotFound)?;
-    let window = WindowBuilder::from_config(app, config)?.build()?;
+    let window = WindowBuilder::from_config(app, config)?;
+    // Nobody asked for the window yet when the session of the person starts.
+    #[cfg(target_os = "macos")]
+    let quiet = crate::macos::started_at_login();
+    #[cfg(target_os = "macos")]
+    let window = window.visible(!quiet);
+    let window = window.build()?;
     let ui = window.add_child(
         own_webview(UI, "index.html"),
         LogicalPosition::new(0.0, 0.0),
@@ -423,6 +429,16 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         _ => {}
     });
     layout(app)?;
+    #[cfg(target_os = "macos")]
+    {
+        crate::menu_bar::check(app);
+        if quiet {
+            hide(app)?;
+            // A hidden app keeps its windows out of sight, and they come back with it,
+            // from the Dock or with Cmd+Tab.
+            window.show()?;
+        }
+    }
 
     #[cfg(not(feature = "selftest"))]
     {
@@ -1631,6 +1647,22 @@ pub fn note(app: &AppHandle, tab: TabId, instance: InstanceId) -> i32 {
     id
 }
 
+/// Goes to the last tab of an instance, which has its messages like the others, or to a
+/// new one.
+#[cfg(target_os = "macos")]
+pub fn go_to(app: &AppHandle, instance: InstanceId) -> tauri::Result<()> {
+    come_forward(app)?;
+    let shell = app.state::<Shell>();
+    let recent = shell.lock().tabs.last_of(instance);
+    match recent {
+        Some(tab) => activate_tab(app, tab),
+        None => match shell.instance(instance) {
+            Some(one) => open_tab(app, instance, one.address).map(|_| ()),
+            None => Ok(()),
+        },
+    }
+}
+
 /// Goes to the tab a notification came from, or to another one of its instance
 /// if it was closed.
 pub fn answer_notification(app: &AppHandle, notification: i32) -> tauri::Result<()> {
@@ -1961,6 +1993,8 @@ fn changed(app: &AppHandle) {
     if let (Some(unread), Ok(window)) = (unread, window(app)) {
         let _ = window.set_badge_count((unread > 0).then_some(unread.into()));
     }
+    #[cfg(target_os = "macos")]
+    crate::menu_bar::update(app);
     let snapshot = shell.snapshot();
     let _ = app.emit_to(SEEKER, "finding", snapshot.finding);
     let _ = app.emit_to(UI, "state", snapshot);

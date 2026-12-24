@@ -582,6 +582,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     report.add("a click on a notification goes to its tab", {
         notification_click(app, &a2, &b2)
     });
+    #[cfg(target_os = "macos")]
+    report.add("the icon in the menu bar says whose messages are unread", {
+        menu_bar(app, &a2, &b2)
+    });
     a3.activate()?;
     report.add(
         "idle tabs sleep, except the needed ones",
@@ -723,6 +727,7 @@ fn finding(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
         let hidden = client_core::Preferences {
             tabs_hidden: true,
             tabs_side,
+            ..before
         };
         shell::set_preferences(app, hidden, false).map_err(text)?;
         thread::sleep(client_core::GLIDE * 2);
@@ -1742,6 +1747,49 @@ fn notification_click(app: &AppHandle, page: &Page, other: &Page) -> Outcome {
 }
 
 #[cfg(target_os = "macos")]
+fn menu_bar(app: &AppHandle, page: &Page, other: &Page) -> Outcome {
+    use crate::menu_bar;
+
+    let shell = app.state::<Shell>();
+    let mine = {
+        let tabs = shell.snapshot().tabs;
+        let tab = tabs.iter().find(|tab| tab.id == page.tab);
+        tab.map(|tab| tab.instance).ok_or("no tab")?
+    };
+    let says = |number: u32| {
+        let mut said = None;
+        wait("the icon to say it", || {
+            said = menu_bar::said(app);
+            let (all, accounts) = said.as_ref()?;
+            let of_mine = accounts.iter().find(|(id, _)| *id == mine)?;
+            (*all == number && of_mine.1 == number).then_some(())
+        })
+        .map_err(|error| format!("{error}: {said:?}"))
+    };
+    says(0)?;
+    page.js("document.title = '(4) Inbox'; 0")?;
+    says(4)?;
+    // A click on an account goes to the last tab of it.
+    page.activate()?;
+    other.activate()?;
+    menu_bar::chosen(app, &format!("bar-account-{mine}"));
+    wait("the tab of the account", || {
+        (shell.active_tab() == Some(page.tab)).then_some(())
+    })?;
+    page.js("document.title = 'Inbox'; 0")?;
+    says(0)?;
+
+    let before = shell.snapshot().preferences;
+    menu_bar::toggle(app).map_err(text)?;
+    wait("the icon to go", || {
+        menu_bar::said(app).is_none().then_some(())
+    })?;
+    menu_bar::toggle(app).map_err(text)?;
+    says(0)?;
+    same(shell.snapshot().preferences, before)
+}
+
+#[cfg(target_os = "macos")]
 fn typing(page: &Page) -> Outcome {
     use crate::macos::Key;
     for field in ["input", "textarea", "editable"] {
@@ -1963,6 +2011,7 @@ fn arrangements(app: &AppHandle, page: &Page) -> Outcome {
         let preferences = Preferences {
             tabs_side: side,
             tabs_hidden: hidden,
+            ..Preferences::default()
         };
         shell::show(app, if home { View::Instances } else { View::Page }).map_err(text)?;
         shell::set_preferences(app, preferences, revealed).map_err(text)?;

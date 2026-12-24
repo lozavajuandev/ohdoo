@@ -1,4 +1,4 @@
-//! Four corrections to how Tauri behaves on macOS, plus the menu.
+//! Four corrections to how Tauri behaves on macOS, plus the menu and opening at login.
 //!
 //! Two replace one Objective-C method and call the original, one adds a method
 //! that is missing and the last changes the keys of the menu. Remove each one
@@ -19,14 +19,21 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSEvent, NSEventModifierFlags, NSMenu,
     NSView, NSWindow, NSWindowButton, NSWindowOrderingMode,
 };
-use objc2_foundation::{NSDate, NSEdgeInsets, NSLocale, NSString, NSUUID};
+use objc2_foundation::{
+    NSAppleEventDescriptor, NSAppleEventManager, NSDate, NSEdgeInsets, NSLocale, NSString, NSUUID,
+};
+use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_web_kit::{WKFrameInfo, WKNavigationAction, WKWebView, WKWebsiteDataStore};
 use tauri::{
-    AppHandle, Runtime,
-    menu::{AboutMetadata, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder},
+    AppHandle, Manager, Wry,
+    menu::{
+        AboutMetadata, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder,
+    },
     webview::PlatformWebview,
 };
 use tokio::sync::oneshot;
+
+use crate::menu_bar::Checks;
 
 type KeyDown = unsafe extern "C-unwind" fn(&NSView, Sel, &NSEvent);
 type DecidePolicy =
@@ -365,7 +372,63 @@ pub fn in_spanish() -> bool {
         .is_some_and(|language| language.to_string().starts_with("es"))
 }
 
-pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+/// Whether the system opens the app when the person starts their session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Login {
+    Off,
+    On,
+    /// The person turned it off in the settings of the system, and only there it
+    /// comes back.
+    Refused,
+}
+
+pub fn login() -> Login {
+    // SAFETY: it has no conditions, and says how things are now.
+    let status = unsafe { SMAppService::mainAppService().status() };
+    match status {
+        SMAppServiceStatus::Enabled => Login::On,
+        SMAppServiceStatus::RequiresApproval => Login::Refused,
+        _ => Login::Off,
+    }
+}
+
+/// Where the app cannot do it, it opens the settings of the system, where the person can.
+pub fn set_login(on: bool) {
+    // SAFETY: as above. An app may always ask for itself.
+    unsafe {
+        let service = SMAppService::mainAppService();
+        let done = if on {
+            service.registerAndReturnError()
+        } else {
+            service.unregisterAndReturnError()
+        };
+        let expected = if on { Login::On } else { Login::Off };
+        if done.is_err() || login() != expected {
+            SMAppService::openSystemSettingsLoginItems();
+        }
+    }
+}
+
+/// Whether the system opened the app at the start of a session, and not the person. It
+/// knows only while the app starts.
+pub fn started_at_login() -> bool {
+    const OPEN_APPLICATION: u32 = u32::from_be_bytes(*b"oapp");
+    const PROPERTIES: u32 = u32::from_be_bytes(*b"prdt");
+    const AT_LOGIN: u32 = u32::from_be_bytes(*b"lgit");
+    let event = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
+    event.is_some_and(|event| {
+        // SAFETY: the types are the ones of the headers, where both codes are four bytes.
+        let (what, why): (u32, Option<Retained<NSAppleEventDescriptor>>) = unsafe {
+            (
+                msg_send![&event, eventID],
+                msg_send![&event, paramDescriptorForKeyword: PROPERTIES],
+            )
+        };
+        what == OPEN_APPLICATION && why.is_some_and(|why| why.enumCodeValue() == AT_LOGIN)
+    })
+}
+
+pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let spanish = in_spanish();
     let say = |english: &'static str, other: &'static str| if spanish { other } else { english };
     let item = |id: &str, english, other, keys: &str| {
@@ -383,8 +446,18 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         ),
         ..AboutMetadata::default()
     };
+    let menu_bar = say("Show in the Menu Bar", "Mostrar en la barra de menús");
+    let login = say("Open at Login", "Abrir al iniciar sesión");
+    // `menu_bar::check` puts the marks once the app knows.
+    let checks = Checks {
+        menu_bar: CheckMenuItemBuilder::with_id("menu-bar", menu_bar).build(app)?,
+        login: CheckMenuItemBuilder::with_id("open-at-login", login).build(app)?,
+    };
     let program = SubmenuBuilder::new(app, "Ohdoo")
         .about_with_text(say("About Ohdoo", "Acerca de Ohdoo"), Some(about))
+        .separator()
+        .item(&checks.menu_bar)
+        .item(&checks.login)
         .separator()
         .hide_with_text(say("Hide Ohdoo", "Ocultar Ohdoo"))
         .hide_others_with_text(say("Hide Others", "Ocultar otros"))
@@ -392,6 +465,7 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .separator()
         .quit_with_text(say("Quit Ohdoo", "Salir de Ohdoo"))
         .build()?;
+    app.manage(checks);
     let file = SubmenuBuilder::new(app, say("File", "Archivo"))
         .item(&item("new-tab", "New Tab", "Nueva pestaña", "Cmd+T")?)
         .item(&item(

@@ -53,7 +53,8 @@ explains why it is an exception.
 - Think of macOS, Windows and Linux. If a change is for one of them, use `cfg` and
   say so in the pull request.
 - Comments say why, not what. Code, comments and commits are in English.
-- The interface speaks English and Spanish: add each text in both, in `ui/main.js`.
+- The interface speaks English and Spanish: add each text in both, in `ui/main.js`,
+  or in `app/src/macos.rs` if it is of the menu of macOS.
 
 ### Security
 

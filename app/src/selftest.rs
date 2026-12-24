@@ -386,6 +386,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         finding(app, first, &home)
     });
     a3.activate()?;
+    #[cfg(target_os = "macos")]
+    report.add("the menu speaks the language of the interface", {
+        menu_language(app, &a3)
+    });
     report.add("back and forward go through the screens of a page", {
         travelling(app, first, &home)
     });
@@ -713,6 +717,32 @@ fn menu_key(app: &AppHandle, _key: &'static str, _shift: bool, _action: &str) ->
     }
     #[cfg(not(target_os = "macos"))]
     crate::actions::by_name(app, _action).map_err(text)
+}
+
+#[cfg(target_os = "macos")]
+fn menu_language(app: &AppHandle, page: &Page) -> Outcome {
+    let interface = Page {
+        app: app.clone(),
+        tab: page.tab,
+        webview: app.get_webview(shell::UI).ok_or("no interface")?,
+    };
+    let (sender, receiver) = mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(crate::macos::menu_texts());
+    })
+    .map_err(text)?;
+    let texts = receiver.recv_timeout(PATIENCE).map_err(text)?;
+    let has = |wanted: &str| texts.iter().any(|text| text == wanted);
+    let (ours, foreign) = if interface.js("document.documentElement.lang")? == "es" {
+        ("Archivo", "File")
+    } else {
+        ("File", "Archivo")
+    };
+    if has(ours) && !has(foreign) {
+        Ok(())
+    } else {
+        Err(format!("{texts:?}"))
+    }
 }
 
 fn travelling(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {

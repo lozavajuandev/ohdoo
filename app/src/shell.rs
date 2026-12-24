@@ -792,11 +792,12 @@ pub async fn remove_instance(app: &AppHandle, id: InstanceId) -> tauri::Result<(
     // Odoo's service worker can keep the profile in use long after its tabs are
     // gone, so sign out first. `forget_orphans` removes what is left, an empty
     // profile, the next time the app starts.
-    #[cfg(target_os = "macos")]
-    crate::macos::empty_profile(app, id).await?;
     // Windows lets go of it some seconds after the last page closes.
     let attempts = if cfg!(windows) { 60 } else { 6 };
     for _ in 0..attempts {
+        // Each time: what a page was still saving when it closed gets there later.
+        #[cfg(target_os = "macos")]
+        crate::macos::empty_profile(app, id).await?;
         if delete_profile(app, id).await.is_ok() {
             break;
         }

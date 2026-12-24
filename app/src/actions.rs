@@ -23,6 +23,7 @@ pub enum Action {
     Find,
     FindInPage,
     Favorite,
+    Inspect,
     Reload,
     Back,
     Forward,
@@ -72,6 +73,12 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
         Action::Downloads => shell::show(app, View::Downloads),
         Action::Favorite => match shell.active_tab() {
             Some(tab) => shell::toggle_favorite(app, tab),
+            None => Ok(()),
+        },
+        // Again goes back to the page.
+        Action::Inspect if shell.snapshot().view == View::Record => shell::show(app, View::Page),
+        Action::Inspect => match shell.active_tab() {
+            Some(tab) => shell::inspect(app, tab, None),
             None => Ok(()),
         },
         Action::ReopenTab => shell::reopen_tab(app, 0),
@@ -143,6 +150,6 @@ mod tests {
             assert!(action.is_ok(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 24 + 22);
+        assert_eq!(seen, 25 + 23);
     }
 }

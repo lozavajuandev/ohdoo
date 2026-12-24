@@ -22,6 +22,7 @@
     "allow-ui-show",
     "allow-ui-open-favorite",
     "allow-ui-remove-favorite",
+    "allow-ui-read-record",
     "allow-ui-show-download",
     "allow-ui-set-developer-mode",
     "allow-ui-set-preferences",

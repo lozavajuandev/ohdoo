@@ -1,3 +1,5 @@
+import { recordView } from "./record.js";
+
 const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
 
 const TEXT = {
@@ -23,8 +25,24 @@ const TEXT = {
             assets: "Developer mode of Odoo: on, with assets\nClick to turn it off",
         },
         find: "Find a tab, favorite or instance", nothing: "Nothing matches.", closed: "Closed", open: "New tab", favorite: "Favorite",
+        compareWith: "Compare with", nobody: "No other account", filterFields: "Filter the fields", onlyDifferences: "Only what differs",
+        whatItReads: "This is what each database keeps, not what you are typing. It leaves out messages, files and what Odoo works out each time. Nothing changes in Odoo.",
+        record: {
+            back: "Back to the page", backTo: (name) => `Back to ${name}`, reading: "Reading…", field: "Field",
+            none: "This page does not show a record. Open one, such as a contact or an order, and try again.",
+            equal: "Both have the same in every field.", differing: (count, all) => (count === 1 ? `1 field of ${all} differs.` : `${count} fields of ${all} differ.`),
+            another: "They have the same number, but they were created at different moments. They may be two different records.",
+            notThere: (name) => `${name} does not have this record, or you may not see it there.`,
+            missing: "Not here", yes: "Yes", no: "No", more: (count) => `and ${count} more`, written: (when) => `Changed ${when}`,
+            open: (name) => `See the fields of ${name}`,
+            signed_out: (name) => `Sign in to ${name} and try again.`, signIn: (name) => `Open ${name}`,
+            unreachable: (name) => `${name} did not answer.`, late: (name) => `${name} took too long to answer.`,
+            refused: (name, message) => `${name} answered: ${message}`,
+        },
         menu: {
-            reload: "Reload", duplicate: "Duplicate", open_in: "Open in another account", copy_url: "Copy URL", browser: "Open in the browser",
+            reload: "Reload", duplicate: "Duplicate", open_in: "Open in another account",
+            inspect: "Fields of the record", compare: "Compare the record with",
+            copy_url: "Copy URL", browser: "Open in the browser",
             beside: "Show next to the active tab", separate: "Stop showing side by side",
             star: "Add to favorites", unstar: "Remove from favorites", pin: "Pin", unpin: "Unpin", sleep: "Put to sleep", sleep_unsaved: "Cannot sleep: it has unsaved work",
             sleep_needed: "Cannot sleep: it receives your messages", sleep_others: "Put the other tabs to sleep",
@@ -54,8 +72,24 @@ const TEXT = {
             assets: "Modo desarrollador de Odoo: activo, con assets\nClic para apagarlo",
         },
         find: "Buscar una pestaña, favorita o instancia", nothing: "Nada coincide.", closed: "Cerrada", open: "Nueva pestaña", favorite: "Favorita",
+        compareWith: "Comparar con", nobody: "Ninguna otra cuenta", filterFields: "Filtrar los campos", onlyDifferences: "Solo lo que cambia",
+        whatItReads: "Es lo que guarda cada base de datos, no lo que estés escribiendo. No incluye mensajes, archivos ni lo que Odoo calcula cada vez. No cambia nada en Odoo.",
+        record: {
+            back: "Volver a la página", backTo: (name) => `Volver a ${name}`, reading: "Leyendo…", field: "Campo",
+            none: "Esta página no muestra un registro. Abre uno, como un contacto o un pedido, y vuelve a intentarlo.",
+            equal: "Las dos tienen lo mismo en todos los campos.", differing: (count, all) => (count === 1 ? `Cambia 1 campo de ${all}.` : `Cambian ${count} campos de ${all}.`),
+            another: "Tienen el mismo número, pero se crearon en momentos distintos. Pueden ser dos registros diferentes.",
+            notThere: (name) => `${name} no tiene este registro, o no puedes verlo allí.`,
+            missing: "No está aquí", yes: "Sí", no: "No", more: (count) => `y ${count} más`, written: (when) => `Cambió el ${when}`,
+            open: (name) => `Ver los campos de ${name}`,
+            signed_out: (name) => `Inicia sesión en ${name} y vuelve a intentarlo.`, signIn: (name) => `Abrir ${name}`,
+            unreachable: (name) => `${name} no respondió.`, late: (name) => `${name} tardó demasiado en responder.`,
+            refused: (name, message) => `${name} respondió: ${message}`,
+        },
         menu: {
-            reload: "Recargar", duplicate: "Duplicar", open_in: "Abrir en otra cuenta", copy_url: "Copiar URL", browser: "Abrir en el navegador",
+            reload: "Recargar", duplicate: "Duplicar", open_in: "Abrir en otra cuenta",
+            inspect: "Campos del registro", compare: "Comparar el registro con",
+            copy_url: "Copiar URL", browser: "Abrir en el navegador",
             beside: "Ver al lado de la pestaña activa", separate: "Dejar de ver lado a lado",
             star: "Agregar a favoritos", unstar: "Quitar de favoritos", pin: "Fijar", unpin: "Dejar de fijar", sleep: "Dormir", sleep_unsaved: "No puede dormir: tiene trabajo sin guardar",
             sleep_needed: "No puede dormir: recibe tus mensajes", sleep_others: "Dormir las demás pestañas",
@@ -361,6 +395,8 @@ function describe(element, label) {
     element.title = element.ariaLabel = label;
 }
 
+const drawRecord = recordView({ language, text, button, kindName });
+
 let drawnInstances;
 let drawnActive;
 let preferences;
@@ -376,6 +412,7 @@ function draw(state) {
     preferences = state.preferences;
     const root = document.documentElement;
     root.dataset.side = preferences.tabs_side;
+    root.dataset.view = state.view;
     root.toggleAttribute("data-hidden", preferences.tabs_hidden);
     root.toggleAttribute("data-window-buttons", state.window_buttons);
     describe($("#side"), preferences.tabs_side === "top" ? text.left : text.top);
@@ -396,6 +433,7 @@ function draw(state) {
         search(state);
     }
     shown = state.view;
+    drawRecord(state);
     $("#downloads").hidden = state.view !== "downloads";
     $("#downloads ul").replaceChildren(...state.downloads.map(downloadElement));
     $("#downloads p").hidden = state.downloads.length > 0;

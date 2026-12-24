@@ -27,6 +27,10 @@ nobody has used them day to day.
 - Marks an account as production or test. Its pages then show a red or a blue line
   on the top edge, also while the tabs are hidden, so that you do not take one for
   the other.
+- Shows the fields of a record with their technical names, and next to them those of
+  the same record in another account, to see what changed between production and test:
+  `Cmd+Shift+I`, or right-click its tab. A line of an order that changed is marked,
+  and a click on it goes on into its own fields. It only reads.
 - Puts the tabs on top or on the left, and hides them until the mouse touches the
   edge of the window. Hidden, nothing of them stays in sight (on Linux, a thin
   edge). They slide in and out. On the left the page makes room for them, so
@@ -68,6 +72,10 @@ update. It runs against Odoo 18, 19 and 20.
   reach the app through the page): show a notification, open an address, print and
   say that the person is on that page. Each one is limited, checked against the tab that calls it, and
   available only to the address of that instance.
+- When you ask for the fields of a record, the app reads them with your session from a
+  page of its own, which has no code of Odoo and no permission in the app. The app has
+  no way to write in Odoo, and it leaves out fields that look like a password or a
+  token.
 - The app never reads or stores your password. Cookies stay in the profile of
   each account, and removing the account deletes them.
 - The addresses and titles of your open tabs are saved on your disk, in a file
@@ -98,7 +106,7 @@ cargo run
 ```
 
 Shortcuts on macOS (on Windows and Linux, `Ctrl` takes the place of `Cmd`): `Cmd+T` new tab, `Cmd+W` close, `Cmd+Shift+T` reopen,
-`Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+D` developer mode,
+`Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+D` developer mode, `Cmd+Shift+I` fields of the record,
 `Cmd+Shift+K` find a tab, `Cmd+F` find in the page, `Cmd+D` add to the favorites or remove, `Cmd+Shift+S` hide or show the tabs,
 `Cmd+Shift+E` move them to the left or to the top, `Ctrl+Shift+PageUp` and
 `Ctrl+Shift+PageDown` move the tab, `Cmd+Shift+L` two tabs side by side, `Cmd+Alt+L`
@@ -110,7 +118,8 @@ in System Settings > Desktop & Dock > Default web browser. Links to your
 instances open in a tab; the rest goes to the browser you had before.
 
 Right-click a tab to reload, duplicate, pin, put to sleep or close it, to copy its
-address, to open it in the browser or to open the same page in another account. A
+address, to open it in the browser, to open the same page in another account or to compare its
+record with the one there. A
 record is the same one there only if one database is a copy of the other. Pinned tabs go first and do not sleep by
 themselves. Closing or putting to sleep several tabs at once leaves the pinned
 ones alone, and also those with unsaved work.

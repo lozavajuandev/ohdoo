@@ -99,6 +99,7 @@ pub fn run() {
             commands::ui_reveal_tabs,
             bridge::bridge_notify,
             bridge::bridge_open,
+            bridge::bridge_focus,
             bridge::bridge_print,
             actions::shortcut,
         ])

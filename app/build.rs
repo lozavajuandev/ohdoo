@@ -24,6 +24,7 @@ fn main() {
         "ui_reveal_tabs",
         "bridge_notify",
         "bridge_open",
+        "bridge_focus",
         "bridge_print",
         "shortcut",
     ]);

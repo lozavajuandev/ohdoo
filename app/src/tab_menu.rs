@@ -29,6 +29,8 @@ pub enum Entry {
     OpenIn(InstanceId),
     CopyUrl,
     Browser,
+    Beside,
+    Separate,
     Star,
     Pin,
     Unpin,
@@ -48,6 +50,8 @@ pub struct Labels {
     open_in: String,
     copy_url: String,
     browser: String,
+    beside: String,
+    separate: String,
     star: String,
     unstar: String,
     pin: String,
@@ -97,6 +101,12 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
     } else {
         (Entry::Pin, &text.pin)
     };
+    let paired = snapshot.in_sight.len() > 1 && snapshot.in_sight.contains(&id);
+    let (beside, beside_text) = if paired {
+        (Entry::Separate, &text.separate)
+    } else {
+        (Entry::Beside, &text.beside)
+    };
     let star = if snapshot.starred.contains(&id) {
         &text.unstar
     } else {
@@ -134,6 +144,11 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
     let menu = menu
         .item(&item(Entry::Reload, &text.reload, !tab.asleep)?)
         .separator()
+        .item(&item(
+            beside,
+            beside_text,
+            paired || snapshot.active != Some(id),
+        )?)
         .item(&item(Entry::Star, star, true)?)
         .item(&item(pin, pin_text, true)?)
         .item(&item(Entry::Sleep, sleep, can_rest)?)
@@ -194,6 +209,8 @@ pub async fn run(app: &AppHandle, entry: Entry, tab: TabId) -> tauri::Result<()>
             }
             Ok(())
         }
+        Entry::Beside => shell::show_beside(app, tab),
+        Entry::Separate => shell::separate(app),
         Entry::Star => shell::toggle_favorite(app, tab),
         Entry::Pin => {
             shell::pin(app, tab, true);

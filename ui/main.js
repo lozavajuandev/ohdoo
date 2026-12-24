@@ -27,6 +27,7 @@ const TEXT = {
         find: "Find a tab, favorite or instance", nothing: "Nothing matches.", closed: "Closed", open: "New tab", favorite: "Favorite",
         menu: {
             reload: "Reload", duplicate: "Duplicate", open_in: "Open in another account", copy_url: "Copy URL", browser: "Open in the browser",
+            beside: "Show next to the active tab", separate: "Stop showing side by side",
             star: "Add to favorites", unstar: "Remove from favorites", pin: "Pin", unpin: "Unpin", sleep: "Put to sleep", sleep_unsaved: "Cannot sleep: it has unsaved work",
             sleep_needed: "Cannot sleep: it receives your messages", sleep_others: "Put the other tabs to sleep",
             close: "Close", close_others: "Close the other tabs", close_right: "Close the tabs to the right",
@@ -59,6 +60,7 @@ const TEXT = {
         find: "Buscar una pestaña, favorita o instancia", nothing: "Nada coincide.", closed: "Cerrada", open: "Nueva pestaña", favorite: "Favorita",
         menu: {
             reload: "Recargar", duplicate: "Duplicar", open_in: "Abrir en otra cuenta", copy_url: "Copiar URL", browser: "Abrir en el navegador",
+            beside: "Ver al lado de la pestaña activa", separate: "Dejar de ver lado a lado",
             star: "Agregar a favoritos", unstar: "Quitar de favoritos", pin: "Fijar", unpin: "Dejar de fijar", sleep: "Dormir", sleep_unsaved: "No puede dormir: tiene trabajo sin guardar",
             sleep_needed: "No puede dormir: recibe tus mensajes", sleep_others: "Dormir las demás pestañas",
             close: "Cerrar", close_others: "Cerrar las demás pestañas", close_right: "Cerrar las pestañas de la derecha",
@@ -96,6 +98,8 @@ function tabElement(tab, state) {
     element.title = [title, instance?.name, kindName(instance), starred && text.favorite, tab.asleep && text.asleep].filter(Boolean).join("\n");
     const active = tab.id === state.active && state.view === "page";
     element.toggleAttribute("data-active", active);
+    const beside = !active && state.view === "page" && state.in_sight.includes(tab.id);
+    element.toggleAttribute("data-beside", beside);
     element.toggleAttribute("data-asleep", tab.asleep);
     element.toggleAttribute("data-pinned", tab.pinned);
     element.addEventListener("pointerdown", (event) => startDrag(event, element, tab.id));

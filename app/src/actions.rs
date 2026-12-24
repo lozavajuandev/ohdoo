@@ -19,6 +19,7 @@ pub enum Action {
     PreviousTab,
     TabBack,
     TabForward,
+    SideBySide,
     Find,
     FindInPage,
     Favorite,
@@ -88,6 +89,7 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
             shell::shift_tab(app, 1);
             Ok(())
         }
+        Action::SideBySide => shell::toggle_beside(app),
         Action::Reload => shell::active_webview(app).map_or(Ok(()), |webview| webview.reload()),
         Action::Back => shell::travel(app, -1),
         Action::Forward => shell::travel(app, 1),
@@ -141,6 +143,6 @@ mod tests {
             assert!(action.is_ok(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 23 + 21);
+        assert_eq!(seen, 24 + 22);
     }
 }

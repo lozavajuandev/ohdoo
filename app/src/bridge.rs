@@ -62,6 +62,15 @@ pub async fn bridge_open(webview: Webview, url: Url) -> Result<(), String> {
     }
 }
 
+/// The page got the keyboard. With two tabs side by side, that makes it the active
+/// one; the worst a page can do by lying is that, to its own neighbour.
+#[tauri::command]
+pub async fn bridge_focus(webview: Webview) -> Result<(), String> {
+    let (tab, _) = sender(&webview, Request::Focus)?;
+    let done = shell::focused(webview.app_handle(), tab).await;
+    done.map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub async fn bridge_print(webview: Webview) -> Result<(), String> {
     sender(&webview, Request::Open)?;

@@ -448,6 +448,12 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             "Pestañas a la izquierda o arriba",
             "Cmd+Shift+E",
         )?)
+        .item(&item(
+            "side-by-side",
+            "Two Tabs Side by Side",
+            "Dos pestañas lado a lado",
+            "Cmd+Shift+L",
+        )?)
         .separator()
         .fullscreen_with_text(say("Full Screen", "Pantalla completa"))
         .build()?;

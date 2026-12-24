@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bridge-focus"
+description = "Enables the bridge_focus command without any pre-configured scope."
+commands.allow = ["bridge_focus"]
+
+[[permission]]
+identifier = "deny-bridge-focus"
+description = "Denies the bridge_focus command without any pre-configured scope."
+commands.deny = ["bridge_focus"]

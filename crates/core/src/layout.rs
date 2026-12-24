@@ -40,6 +40,29 @@ impl Area {
     }
 }
 
+/// The line between two pages side by side, which shows the window behind.
+pub const DIVIDER: f64 = 4.0;
+
+impl Area {
+    /// The left and the right half, for two pages side by side.
+    pub fn halves(self) -> [Area; 2] {
+        // A whole number, or the edge of a page would be blurry.
+        let left = ((self.width - DIVIDER) / 2.0).floor().max(0.0);
+        let right = (self.width - DIVIDER - left).max(0.0);
+        [
+            Area {
+                width: left,
+                ..self
+            },
+            Area {
+                x: self.x + self.width - right,
+                width: right,
+                ..self
+            },
+        ]
+    }
+}
+
 /// How long the tabs take to come out or go away.
 pub const GLIDE: Duration = Duration::from_millis(180);
 
@@ -178,6 +201,25 @@ mod tests {
             tabs_hidden: hidden,
         };
         arrange(WINDOW, preferences, cover, floating, edge)
+    }
+
+    #[test]
+    fn two_pages_share_the_area_of_one() {
+        for width in [1000.0, 761.0, 2.0] {
+            let area = Area {
+                x: 240.0,
+                y: 40.0,
+                width,
+                height: 700.0,
+            };
+            let [left, right] = area.halves();
+            assert_eq!((left.x, right.x + right.width), (area.x, area.x + width));
+            assert!(left.width >= 0.0 && (right.width - left.width).abs() <= 1.0);
+            if width > DIVIDER {
+                assert_eq!(right.x - (left.x + left.width), DIVIDER);
+            }
+            assert_eq!((left.y, right.height), (area.y, area.height));
+        }
     }
 
     #[test]

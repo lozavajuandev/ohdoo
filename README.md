@@ -22,6 +22,8 @@ nobody has used them day to day.
   The people button lists them, to add or remove one.
 - Lets you change the name, the color and the order of your accounts. The color
   stays with its account when you remove another one.
+- Shows two tabs side by side, of one account or of two: `Cmd+Shift+L`, or
+  right-click a tab. They come back together when you go to either of them.
 - Marks an account as production or test. Its pages then show a red or a blue line
   on the top edge, also while the tabs are hidden, so that you do not take one for
   the other.
@@ -61,9 +63,9 @@ update. It runs against Odoo 18, 19 and 20.
 
 ## Security
 
-- Odoo pages can call three commands (four on Windows and Linux, where shortcuts
-  reach the app through the page): show a notification, open an address and
-  print. Each one is limited, checked against the tab that calls it, and
+- Odoo pages can call four commands (five on Windows and Linux, where shortcuts
+  reach the app through the page): show a notification, open an address, print and
+  say that the person is on that page. Each one is limited, checked against the tab that calls it, and
   available only to the address of that instance.
 - The app never reads or stores your password. Cookies stay in the profile of
   each account, and removing the account deletes them.
@@ -98,7 +100,7 @@ Shortcuts on macOS (on Windows and Linux, `Ctrl` takes the place of `Cmd`): `Cmd
 `Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+D` developer mode,
 `Cmd+Shift+K` find a tab, `Cmd+F` find in the page, `Cmd+D` add to the favorites or remove, `Cmd+Shift+S` hide or show the tabs,
 `Cmd+Shift+E` move them to the left or to the top, `Ctrl+Shift+PageUp` and
-`Ctrl+Shift+PageDown` move the tab, `Cmd+Alt+L`
+`Ctrl+Shift+PageDown` move the tab, `Cmd+Shift+L` two tabs side by side, `Cmd+Alt+L`
 downloads (`Ctrl+J` on Windows and Linux).
 
 On macOS the app can also open the links to your Odoo that you click in other

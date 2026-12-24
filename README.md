@@ -105,7 +105,8 @@ in System Settings > Desktop & Dock > Default web browser. Links to your
 instances open in a tab; the rest goes to the browser you had before.
 
 Right-click a tab to reload, duplicate, pin, put to sleep or close it, to copy its
-address or to open it in the browser. Pinned tabs go first and do not sleep by
+address, to open it in the browser or to open the same page in another account. A
+record is the same one there only if one database is a copy of the other. Pinned tabs go first and do not sleep by
 themselves. Closing or putting to sleep several tabs at once leaves the pinned
 ones alone, and also those with unsaved work.
 

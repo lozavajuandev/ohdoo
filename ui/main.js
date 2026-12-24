@@ -26,7 +26,7 @@ const TEXT = {
         none: "None",
         find: "Find a tab or instance", nothing: "Nothing matches.", closed: "Closed", open: "New tab",
         menu: {
-            reload: "Reload", duplicate: "Duplicate", copy_url: "Copy URL", browser: "Open in the browser",
+            reload: "Reload", duplicate: "Duplicate", open_in: "Open in another account", copy_url: "Copy URL", browser: "Open in the browser",
             pin: "Pin", unpin: "Unpin", sleep: "Put to sleep", sleep_unsaved: "Cannot sleep: it has unsaved work",
             sleep_needed: "Cannot sleep: it receives your messages", sleep_others: "Put the other tabs to sleep",
             close: "Close", close_others: "Close the other tabs", close_right: "Close the tabs to the right",
@@ -58,7 +58,7 @@ const TEXT = {
         enough: "Dejar de buscar", none: "Ninguna",
         find: "Buscar una pestaña o instancia", nothing: "Nada coincide.", closed: "Cerrada", open: "Nueva pestaña",
         menu: {
-            reload: "Recargar", duplicate: "Duplicar", copy_url: "Copiar URL", browser: "Abrir en el navegador",
+            reload: "Recargar", duplicate: "Duplicar", open_in: "Abrir en otra cuenta", copy_url: "Copiar URL", browser: "Abrir en el navegador",
             pin: "Fijar", unpin: "Dejar de fijar", sleep: "Dormir", sleep_unsaved: "No puede dormir: tiene trabajo sin guardar",
             sleep_needed: "No puede dormir: recibe tus mensajes", sleep_others: "Dormir las demás pestañas",
             close: "Cerrar", close_others: "Cerrar las demás pestañas", close_right: "Cerrar las pestañas de la derecha",

@@ -36,6 +36,7 @@ pub fn shown(page: &Url) -> Option<Shown> {
             (Some(model), _) => Of::Model(model.to_owned()),
             (_, Some(action)) => Of::Action(action.to_owned()),
             _ if number(action).is_some() => return None,
+            _ if action.contains('.') => Of::Model(action.to_owned()),
             _ => Of::Action(action.to_owned()),
         };
         let (Of::Model(name) | Of::Action(name)) = &of;
@@ -455,7 +456,10 @@ mod tests {
                 "/odoo/action-sale.action_orders/7",
                 action("sale.action_orders", 7),
             ),
-            ("/odoo/project/4/m-project.task/9", model("project.task", 9)),
+            // Odoo names the model like this when no action opened the record, and with
+            // `m-` in front if the name has no dot.
+            ("/odoo/sale.order/7", model("sale.order", 7)),
+            ("/odoo/m-x_visit/9", model("x_visit", 9)),
             (
                 "/web#id=7&model=sale.order&view_type=form",
                 model("sale.order", 7),

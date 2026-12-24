@@ -784,7 +784,10 @@ fn add_page(app: &AppHandle, instance: &Instance, tab: &Tab) -> tauri::Result<()
         LogicalSize::new(area.width, area.height),
     )?;
     #[cfg(target_os = "macos")]
-    webview.with_webview(|platform| crate::macos::send_to_back(&platform))?;
+    webview.with_webview(|platform| {
+        crate::macos::send_to_back(&platform);
+        crate::macos::swipe_through_history(&platform);
+    })?;
     webview.set_zoom(instance.zoom.factor())
 }
 
@@ -993,6 +996,17 @@ pub fn set_developer_mode(app: &AppHandle, mode: Option<DeveloperMode>) -> tauri
     // From the page itself, as Odoo does, so that it saves what is being edited.
     let address = serde_json::Value::from(address.as_str());
     webview.eval(format!("location.assign({address})"))
+}
+
+/// Goes back or forward in the history of the active page. Odoo writes there each
+/// screen it shows, so this does what the browser's own buttons do.
+pub fn travel(app: &AppHandle, offset: i32) -> tauri::Result<()> {
+    if app.state::<Shell>().snapshot().view != View::Page {
+        return Ok(());
+    }
+    active_webview(app).map_or(Ok(()), |webview| {
+        webview.eval(format!("history.go({offset})"))
+    })
 }
 
 /// Changes how large the pages of the active instance look, all of them at once.

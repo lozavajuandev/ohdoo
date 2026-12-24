@@ -10,6 +10,8 @@
         "Ctrl+W": "close-tab",
         "Ctrl+R": "reload",
         "F5": "reload",
+        "Alt+ArrowLeft": "back",
+        "Alt+ArrowRight": "forward",
         "Ctrl++": "zoom-in",
         "Ctrl+Shift++": "zoom-in",
         "Ctrl+=": "zoom-in",

@@ -48,5 +48,9 @@ objc2-core-graphics = { version = "0.3", features = ["CGWindow", "CGImage"] }
 objc2-foundation = { version = "0.3", features = ["block2", "NSArray", "NSDate", "NSData", "NSDictionary", "NSGeometry", "NSUUID", "NSBundle", "NSLocale", "NSURL", "NSString"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKNavigationAction", "WKFrameInfo", "WKNavigationDelegate", "WKWebsiteDataStore", "WKWebsiteDataRecord", "block2"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The one that Tauri uses, for the reload that it does not offer.
+webkit2gtk = "3"
+
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }

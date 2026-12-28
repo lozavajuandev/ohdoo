@@ -2,12 +2,14 @@
 //! instance, where a page may navigate, how tabs behave and how often a page
 //! may call the app. Everything here is tested without opening a window.
 
+pub mod agents;
 pub mod debug;
 pub mod favorites;
 pub mod instance;
 pub mod layout;
 pub mod limit;
 pub mod link;
+pub mod mcp;
 pub mod navigation;
 pub mod record;
 pub mod tabs;

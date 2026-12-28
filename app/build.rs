@@ -19,6 +19,7 @@ fn main() {
         "ui_open_favorite",
         "ui_remove_favorite",
         "ui_read_record",
+        "ui_copy_for_agent",
         "ui_show_download",
         "ui_set_developer_mode",
         "ui_set_preferences",

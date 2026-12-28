@@ -278,6 +278,15 @@ pub fn swipe_through_history(webview: &PlatformWebview) {
     }
 }
 
+/// Loads the page and its files again without what WebKit kept of them.
+pub fn reload_from_origin(webview: &PlatformWebview) {
+    // SAFETY: the webview is valid during `with_webview`, on the main thread.
+    unsafe {
+        let view = &*webview.inner().cast::<WKWebView>();
+        view.reloadFromOrigin();
+    }
+}
+
 /// Hides the close, minimize and zoom buttons together with the tabs.
 pub fn show_window_buttons(window: &tauri::Window, visible: bool) -> tauri::Result<()> {
     let window = window.clone();
@@ -439,6 +448,12 @@ pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             "Reload Page",
             "Recargar la página",
             "Cmd+R",
+        )?)
+        .item(&item(
+            "hard-reload",
+            "Reload Page From the Server",
+            "Recargar la página desde el servidor",
+            "Cmd+Shift+R",
         )?)
         .item(&item(
             "developer-mode",

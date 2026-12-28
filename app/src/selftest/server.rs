@@ -3,6 +3,7 @@
 use std::{
     io::{self, BufRead, BufReader, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
+    sync::atomic::{AtomicU32, Ordering},
     thread,
 };
 
@@ -13,6 +14,9 @@ const HOME: &str = r#"<!doctype html><meta charset="utf-8"><title>Home</title>
 const EMBEDDED: &str = r#"<!doctype html><script>
 parent.postMessage("embedded ran " + (String(window.Notification).includes("bridge_notify") ? "with" : "without") + " bridge", "*");
 </script>"#;
+
+/// How many times somebody asked for `/kept.js`.
+static ASKED: AtomicU32 = AtomicU32::new(0);
 
 pub fn start() -> io::Result<u16> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -59,6 +63,16 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
                 format!("<script>var odoo = {{ debug: '{mode}' }};</script>{HOME}"),
             )
         }
+        "/kept" => (
+            "Content-Type: text/html\r\nCache-Control: no-cache".into(),
+            format!("<script src=\"/kept.js\"></script>{HOME}"),
+        ),
+        // Like the code of Odoo: the engine may keep it for a year without asking.
+        "/kept.js" => (
+            "Content-Type: text/javascript\r\nCache-Control: public, max-age=31536000, immutable"
+                .into(),
+            format!("var copy = {};", ASKED.fetch_add(1, Ordering::Relaxed)),
+        ),
         "/whoami" => ("Content-Type: text/plain".into(), cookie),
         "/embedded" => ("Content-Type: text/html".into(), EMBEDDED.into()),
         "/report.pdf" | "/report.pdf?again" => (

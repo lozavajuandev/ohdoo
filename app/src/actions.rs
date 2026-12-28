@@ -25,6 +25,7 @@ pub enum Action {
     Favorite,
     Inspect,
     Reload,
+    HardReload,
     Back,
     Forward,
     ZoomIn,
@@ -98,6 +99,7 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
         }
         Action::SideBySide => shell::toggle_beside(app),
         Action::Reload => shell::active_webview(app).map_or(Ok(()), |webview| webview.reload()),
+        Action::HardReload => shell::hard_reload(app),
         Action::Back => shell::travel(app, -1),
         Action::Forward => shell::travel(app, 1),
         Action::ZoomIn => shell::set_zoom(app, Zoom::larger),
@@ -150,6 +152,6 @@ mod tests {
             assert!(action.is_ok(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 25 + 23);
+        assert_eq!(seen, 26 + 24);
     }
 }

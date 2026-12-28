@@ -106,7 +106,8 @@ cargo run
 ```
 
 Shortcuts on macOS (on Windows and Linux, `Ctrl` takes the place of `Cmd`): `Cmd+T` new tab, `Cmd+W` close, `Cmd+Shift+T` reopen,
-`Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+D` developer mode, `Cmd+Shift+I` fields of the record,
+`Ctrl+Tab` next, `Cmd+R` reload, `Cmd+Shift+R` reload with the files of the page brought from the server again,
+`Cmd+Shift+D` developer mode, `Cmd+Shift+I` fields of the record,
 `Cmd+Shift+K` find a tab, `Cmd+F` find in the page, `Cmd+D` add to the favorites or remove, `Cmd+Shift+S` hide or show the tabs,
 `Cmd+Shift+E` move them to the left or to the top, `Ctrl+Shift+PageUp` and
 `Ctrl+Shift+PageDown` move the tab, `Cmd+Shift+L` two tabs side by side, `Cmd+Alt+L`

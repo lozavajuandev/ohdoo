@@ -505,6 +505,10 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     });
 
     report.add("a page can save its work before it goes away", leaving(&a2));
+    report.add("a hard reload brings what the page had kept again", {
+        reloading(app, first, &home)
+    });
+    a3.activate()?;
     report.add("window.open makes a tab and returns a window", {
         let before = app.state::<Shell>().snapshot().tabs.len();
         a3.js("{ const w = window.open('/popup', '_blank'); Boolean(w && !w.closed) }")
@@ -1478,6 +1482,40 @@ fn leaving(page: &Page) -> Outcome {
         page.js("window.__unsaved = false; 0")?;
     }
     Ok(())
+}
+
+/// With the keys that a person uses. The engine keeps files such as the code of
+/// Odoo, and the next pages use that copy.
+fn reloading(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
+    let page = Page::open(app, instance, &format!("{home}/kept"))?;
+    let reload = |key, shift, action| {
+        page.js("window.__old = true; localStorage.removeItem('saved');
+                 addEventListener('beforeunload', () => localStorage.setItem('saved', 'yes')); 0")?;
+        menu_key(app, key, shift, action)?;
+        wait("the new page", || {
+            (page.js("!window.__old && document.readyState === 'complete'") == Ok(true.into()))
+                .then_some(())
+        })
+        .map_err(|error| format!("{action}: {error}"))?;
+        same(page.js("localStorage.getItem('saved')")?, "yes".into())
+            .map_err(|error| format!("{action} did not let the page save: {error}"))
+    };
+    let in_another_tab = |name| {
+        let other = Page::open(app, instance, &format!("{home}/kept?{name}"))?;
+        let copy = other.js("copy")?;
+        shell::close_tab(app, other.tab).map_err(text)?;
+        page.activate().map(|()| copy)
+    };
+    reload("r", false, "reload")?;
+    let before = page.js("copy")?;
+    same(in_another_tab("before")?, before.clone())?;
+    reload("R", true, "hard-reload")?;
+    let after = page.js("copy")?;
+    if after == before {
+        return Err(format!("the page still has copy {before}"));
+    }
+    same(in_another_tab("after")?, after)?;
+    shell::close_tab(app, page.tab).map_err(text)
 }
 
 fn awake(app: &AppHandle) -> Vec<TabId> {

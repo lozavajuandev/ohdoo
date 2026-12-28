@@ -41,6 +41,8 @@ const FLOATING: bool = cfg!(target_os = "macos");
 const BRIDGE: &str = include_str!("../../bridge/bridge.js");
 #[cfg(not(target_os = "macos"))]
 const SHORTCUTS: &str = include_str!("../../bridge/shortcuts.js");
+#[cfg(windows)]
+const HARD_RELOAD: &str = include_str!("../../bridge/hard-reload.js");
 /// Asks a page whether closing it would lose something.
 const BUSY: &str = include_str!("../../bridge/busy.js");
 /// Finds a text in a page and marks it.
@@ -1399,6 +1401,22 @@ pub fn address(app: &AppHandle, id: TabId) -> Option<Url> {
 
 pub fn reload(app: &AppHandle, id: TabId) -> tauri::Result<()> {
     page_of(app, id).map_or(Ok(()), |webview| webview.reload())
+}
+
+/// Loads the active page again and asks the server for its files too, instead of
+/// using the copies that the engine keeps.
+pub fn hard_reload(app: &AppHandle) -> tauri::Result<()> {
+    let Some(webview) = active_webview(app) else {
+        return Ok(());
+    };
+    #[cfg(target_os = "macos")]
+    return webview.with_webview(|platform| crate::macos::reload_from_origin(&platform));
+    #[cfg(target_os = "linux")]
+    return webview.with_webview(|platform| {
+        webkit2gtk::WebViewExt::reload_bypass_cache(&platform.inner());
+    });
+    #[cfg(windows)]
+    webview.eval(HARD_RELOAD)
 }
 
 /// Opens the same page in another tab, next to the first one.

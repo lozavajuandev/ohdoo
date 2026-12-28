@@ -18,6 +18,9 @@ allow = [
 exceptions = [
     # Public domain, brought by the plugin that receives links.
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # Permissive. The icon in the menu bar has a version for Linux that brings it, and
+    # that one is never built.
+    { allow = ["ISC"], crate = "libloading" },
     # The clipboard of Windows. Permissive, and it asks for no notice in programs.
     { allow = ["BSL-1.0"], crate = "clipboard-win" },
     { allow = ["BSL-1.0"], crate = "error-code" },

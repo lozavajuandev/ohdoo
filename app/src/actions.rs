@@ -35,6 +35,10 @@ pub enum Action {
     HideTabs,
     MoveTabs,
     Downloads,
+    #[cfg(target_os = "macos")]
+    MenuBar,
+    #[cfg(target_os = "macos")]
+    OpenAtLogin,
 }
 
 #[cfg(target_os = "macos")]
@@ -125,6 +129,10 @@ fn run(app: &AppHandle, action: Action) -> tauri::Result<()> {
             };
             shell::set_preferences(app, preferences, false)
         }
+        #[cfg(target_os = "macos")]
+        Action::MenuBar => crate::menu_bar::toggle(app),
+        #[cfg(target_os = "macos")]
+        Action::OpenAtLogin => crate::menu_bar::toggle_login(app),
     }
 }
 

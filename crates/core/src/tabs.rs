@@ -429,6 +429,12 @@ impl Tabs {
         tabs.into_iter().map(|tab| tab.id).collect()
     }
 
+    /// The tab of an instance that the person used last.
+    pub fn last_of(&self, instance: InstanceId) -> Option<TabId> {
+        let mut recent = self.recent().into_iter();
+        recent.find(|id| self.get(*id).is_some_and(|tab| tab.instance == instance))
+    }
+
     /// Unread messages of all the instances together.
     pub fn unread(&self) -> u32 {
         let counts = self.unread_by_instance().into_values();
@@ -719,6 +725,17 @@ mod tests {
         assert_eq!(each(&tabs), BTreeMap::from([(first, 3)]));
         assert_eq!(tabs.sleep(ids[0]).unwrap().title, "Sales");
         assert_eq!(tabs.session().tabs[1].title, "Contacts");
+    }
+
+    #[test]
+    fn knows_the_last_tab_of_an_instance() {
+        let (mut tabs, ids) = tabs(3);
+        let (mine, other) = (tabs.get(ids[0]).unwrap().instance, InstanceId::random());
+        tabs.activate(ids[0]);
+        assert_eq!(tabs.last_of(other), None);
+        let last = tabs.open(other, Url::parse("https://other.test/").unwrap());
+        assert_eq!(tabs.last_of(mine), Some(ids[0]));
+        assert_eq!(tabs.last_of(other), Some(last));
     }
 
     #[test]

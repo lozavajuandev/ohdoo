@@ -38,7 +38,7 @@ pub fn run(app: &AppHandle, report: &mut Report, target: &str) -> Outcome {
     let notified = Events::of(app, "notified");
 
     let (admin_id, admin) = sign_in(app, home, database, "admin")?;
-    let (_, demo) = sign_in(app, home, database, "demo")?;
+    let (demo_id, demo) = sign_in(app, home, database, "demo")?;
     let version = admin.js("odoo.info?.server_version ?? ''")?;
     println!("      Odoo {version} on {home}");
 
@@ -80,6 +80,10 @@ pub fn run(app: &AppHandle, report: &mut Report, target: &str) -> Outcome {
             })
         })
         .map(|_| ())
+    });
+
+    report.add("an order is the same for two people of one database", {
+        one_order(app, admin_id, demo_id, &admin)
     });
 
     report.add("the developer mode keeps what was being written", {
@@ -151,6 +155,38 @@ pub fn run(app: &AppHandle, report: &mut Report, target: &str) -> Outcome {
         })
     });
     Ok(())
+}
+
+fn one_order(app: &AppHandle, first: InstanceId, second: InstanceId, page: &Page) -> Outcome {
+    use crate::reader;
+    use client_core::record::{Cell, Of, Shown};
+
+    let id = page.run(&format!(
+        "{SERVICES} return (await services.orm.search('sale.order', [], {{ limit: 1 }}))[0]"
+    ))?;
+    let record = Shown {
+        of: Of::Action("sales".into()),
+        id: id.as_u64().ok_or("no orders")?,
+    };
+    let sheet = tauri::async_runtime::block_on(reader::compare(app, first, &record, Some(second)))
+        .map_err(|error| format!("{error:?}"))?;
+    same(sheet.model.as_str(), "sale.order")?;
+    same(sheet.same, Some(true))?;
+    let customer = sheet.lines.iter().find(|line| line.name == "partner_id");
+    let named = customer.is_some_and(|line| match &line.left {
+        Cell::Records { items, .. } => items.iter().all(|item| !item.name.is_empty()),
+        _ => false,
+    });
+    same(named, true)?;
+    // One of them may see less, but not something else.
+    let other: Vec<_> = sheet
+        .lines
+        .iter()
+        .filter(|line| line.differs && line.right != Some(Cell::Missing))
+        .map(|line| line.name.clone())
+        .collect();
+    println!("      {} fields of an order", sheet.lines.len());
+    same(other, Vec::new())
 }
 
 /// Changes the mode with a half-written contact on the screen.

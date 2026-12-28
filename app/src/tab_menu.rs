@@ -4,7 +4,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use client_core::{InstanceId, Rest, TabId, TabsSide};
+use client_core::{InstanceId, Rest, TabId, TabsSide, record};
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, Manager, Wry,
@@ -27,6 +27,8 @@ pub enum Entry {
     Reload,
     Duplicate,
     OpenIn(InstanceId),
+    Inspect,
+    CompareWith(InstanceId),
     CopyUrl,
     Browser,
     Beside,
@@ -48,6 +50,8 @@ pub struct Labels {
     reload: String,
     duplicate: String,
     open_in: String,
+    inspect: String,
+    compare: String,
     copy_url: String,
     browser: String,
     beside: String,
@@ -121,7 +125,9 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
             .enabled(enabled)
             .build(app)
     };
+    let has_record = shell::address(app, id).is_some_and(|page| record::shown(&page).is_some());
     let mut open_in = SubmenuBuilder::new(app, &text.open_in);
+    let mut compare = SubmenuBuilder::new(app, &text.compare).enabled(has_record);
     let others_to_open = snapshot
         .instances
         .iter()
@@ -130,6 +136,7 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
         // One `&` alone marks the letter that chooses the entry.
         let name = instance.name.replace('&', "&&");
         open_in = open_in.item(&item(Entry::OpenIn(instance.id), &name, true)?);
+        compare = compare.item(&item(Entry::CompareWith(instance.id), &name, has_record)?);
     }
     let menu = MenuBuilder::new(app)
         // The first one opens under the mouse, so a slip there must do no harm.
@@ -143,6 +150,14 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
     };
     let menu = menu
         .item(&item(Entry::Reload, &text.reload, !tab.asleep)?)
+        .separator()
+        .item(&item(Entry::Inspect, &text.inspect, has_record)?);
+    let menu = if snapshot.instances.len() > 1 {
+        menu.item(&compare.build()?)
+    } else {
+        menu
+    };
+    let menu = menu
         .separator()
         .item(&item(
             beside,
@@ -199,6 +214,8 @@ pub async fn run(app: &AppHandle, entry: Entry, tab: TabId) -> tauri::Result<()>
         Entry::Reload => shell::reload(app, tab),
         Entry::Duplicate => shell::duplicate(app, tab),
         Entry::OpenIn(instance) => shell::open_in(app, tab, instance),
+        Entry::Inspect => shell::inspect(app, tab, None),
+        Entry::CompareWith(instance) => shell::inspect(app, tab, Some(instance)),
         Entry::CopyUrl => {
             let _ = copy_address(app, tab);
             Ok(())

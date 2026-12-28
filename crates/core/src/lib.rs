@@ -9,6 +9,7 @@ pub mod layout;
 pub mod limit;
 pub mod link;
 pub mod navigation;
+pub mod record;
 pub mod tabs;
 pub mod zoom;
 

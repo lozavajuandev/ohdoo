@@ -12,6 +12,7 @@ use client_core::{
     GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SEEK, SavedTab, Session,
     Tab, TabId, Tabs, Zoom, arrange, corner, decide, for_new_tab, give_colors, glide,
     has_credentials, is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
+    record::{self, Shown},
     wants_tabs,
 };
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ use tauri::{
 use tokio::sync::{Notify, oneshot};
 use url::Url;
 
-use crate::{downloads::Downloads, store};
+use crate::{downloads::Downloads, reader, store};
 
 pub const WINDOW: &str = "main";
 pub const UI: &str = "ui";
@@ -80,6 +81,20 @@ pub enum View {
     Instances,
     Downloads,
     Finder,
+    /// The fields of a record, alone or next to those of its copy.
+    Record,
+}
+
+/// The record that the person asked about.
+#[derive(Clone, Debug, Serialize)]
+pub struct Inspected {
+    pub instance: InstanceId,
+    /// `None` if the page showed none.
+    pub record: Option<Shown>,
+    /// The instance to compare it with.
+    pub with: Option<InstanceId>,
+    /// Changes each time, so that asking again reads it again.
+    pub ask: u32,
 }
 
 #[derive(Default)]
@@ -97,6 +112,7 @@ struct State {
     finding: Option<TabId>,
     /// How many times they asked to, so that asking again goes back to the field.
     finds: u32,
+    inspected: Option<Inspected>,
     /// How many times a page in sight said that it got the keyboard.
     arrivals: u32,
     /// Where our interface and the page were put last, in that order.
@@ -186,6 +202,7 @@ pub struct Snapshot {
     /// Set while the box to find a text shows. It changes when the person asks for
     /// it again.
     pub finding: Option<u32>,
+    pub inspected: Option<Inspected>,
     /// The window buttons of macOS sit on top of our interface.
     pub window_buttons: bool,
 }
@@ -228,6 +245,7 @@ impl Shell {
             preferences: state.preferences,
             revealed: state.revealed,
             finding: finding.then_some(state.finds),
+            inspected: state.inspected.clone(),
             window_buttons: state.window_buttons,
         }
     }
@@ -338,6 +356,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
     tauri::async_runtime::spawn(keep_session(app.clone()));
     tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
+    app.manage(reader::Readers::default());
+    tauri::async_runtime::spawn(reader::tidy(app.clone()));
     // The self-test brings the tabs out by itself, with the cursor anywhere,
     // and the watcher would hide them while it measures.
     if WATCH_CURSOR && cfg!(not(feature = "selftest")) {
@@ -608,7 +628,7 @@ async fn is_busy(webview: &Webview, patience: Duration) -> bool {
 }
 
 /// What a script gives in a page, as JSON, or `None` if it does not answer.
-async fn ask(webview: &Webview, script: &str, patience: Duration) -> Option<String> {
+pub async fn ask(webview: &Webview, script: &str, patience: Duration) -> Option<String> {
     let (sender, receiver) = oneshot::channel();
     let sender = Mutex::new(Some(sender));
     let asked = webview.eval_with_callback(script, move |answer| {
@@ -791,6 +811,7 @@ pub async fn remove_instance(app: &AppHandle, id: InstanceId) -> tauri::Result<(
         shell.save_instances(&state)?;
     }
     changed(app);
+    reader::close(app, id);
     // Odoo's service worker can keep the profile in use long after its tabs are
     // gone, so sign out first. `forget_orphans` removes what is left, an empty
     // profile, the next time the app starts.
@@ -956,20 +977,7 @@ fn tab_webview(
         .disable_drag_drop_handler();
     #[cfg(not(target_os = "macos"))]
     let builder = builder.initialization_script(SHORTCUTS);
-
-    // WebKit leaves the browser's name out of embedded views, and Odoo looks for
-    // it to turn on its fixes for Safari's engine. We add our own name as well.
-    #[cfg(target_os = "macos")]
-    let builder = builder.user_agent(concat!(
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ",
-        "(KHTML, like Gecko) Version/17.0 Safari/605.1.15 Ohdoo/",
-        env!("CARGO_PKG_VERSION"),
-    ));
-
-    #[cfg(not(target_os = "linux"))]
-    let builder = builder.profile_identifier(instance.id.as_bytes());
-    #[cfg(target_os = "linux")]
-    let builder = builder.data_directory(profiles_folder(app)?.join(instance.id.to_string()));
+    let builder = with_profile(app, builder, instance)?;
 
     let handle = app.clone();
     let owner = instance.id;
@@ -986,7 +994,6 @@ fn tab_webview(
                 Decision::Block => false,
             },
         );
-
     let owner = instance.id;
     let builder = builder.on_page_load(move |webview, payload| {
         if payload.event() == PageLoadEvent::Started {
@@ -1038,6 +1045,27 @@ fn tab_webview(
             }
             _ => PermissionResponse::Deny,
         }))
+}
+
+/// Gives a page the session of an instance, which its pages share and no other has.
+pub fn with_profile(
+    app: &AppHandle,
+    builder: WebviewBuilder<tauri::Wry>,
+    instance: &Instance,
+) -> tauri::Result<WebviewBuilder<tauri::Wry>> {
+    // WebKit leaves the browser's name out of embedded views, and Odoo looks for
+    // it to turn on its fixes for Safari's engine. We add our own name as well.
+    #[cfg(target_os = "macos")]
+    let builder = builder.user_agent(concat!(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ",
+        "(KHTML, like Gecko) Version/17.0 Safari/605.1.15 Ohdoo/",
+        env!("CARGO_PKG_VERSION"),
+    ));
+    #[cfg(not(target_os = "linux"))]
+    let (builder, _) = (builder.profile_identifier(instance.id.as_bytes()), app);
+    #[cfg(target_os = "linux")]
+    let builder = builder.data_directory(profiles_folder(app)?.join(instance.id.to_string()));
+    Ok(builder)
 }
 
 fn download(app: &AppHandle, tab: TabId, event: DownloadEvent<'_>) {
@@ -1448,6 +1476,27 @@ pub fn open_favorite(app: &AppHandle, place: usize) -> tauri::Result<()> {
     }
 }
 
+/// Shows the fields of the record in a tab, next to those of the same one in another
+/// instance if there is one to compare with. Not for the main thread.
+pub fn inspect(app: &AppHandle, id: TabId, with: Option<InstanceId>) -> tauri::Result<()> {
+    let page = address(app, id);
+    {
+        let shell = app.state::<Shell>();
+        let mut state = shell.lock();
+        let Some(instance) = state.tabs.get(id).map(|tab| tab.instance) else {
+            return Ok(());
+        };
+        let ask = state.inspected.as_ref().map_or(0, |before| before.ask);
+        state.inspected = Some(Inspected {
+            instance,
+            record: page.as_ref().and_then(record::shown),
+            with,
+            ask: ask.wrapping_add(1),
+        });
+    }
+    show(app, View::Record)
+}
+
 pub fn pin(app: &AppHandle, id: TabId, pinned: bool) {
     app.state::<Shell>().lock().tabs.pin(id, pinned);
     changed(app);
@@ -1664,7 +1713,7 @@ pub fn active_webview(app: &AppHandle) -> Option<Webview> {
     app.get_webview(&tab_label(tab))
 }
 
-fn window(app: &AppHandle) -> tauri::Result<Window> {
+pub fn window(app: &AppHandle) -> tauri::Result<Window> {
     app.get_window(WINDOW).ok_or(tauri::Error::WindowNotFound)
 }
 

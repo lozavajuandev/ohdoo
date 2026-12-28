@@ -38,6 +38,24 @@
     <ul id="found" role="listbox"></ul>
     <p data-text="nothing"></p>
   </main>
+  <main id="record" data-tauri-drag-region hidden>
+    <nav><button type="button"></button></nav>
+    <h1></h1>
+    <p class="about"></p>
+    <form>
+      <label><span data-text="compareWith"></span><select></select></label>
+      <label><span data-text="filterFields"></span>
+        <input autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <label class="check"><input type="checkbox"><span data-text="onlyDifferences"></span></label>
+    </form>
+    <p class="notice" role="status"></p>
+    <table>
+      <thead><tr></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="quiet" data-text="whatItReads"></p>
+  </main>
   <main id="downloads" hidden>
     <h1 data-text="downloads"></h1>
     <ul></ul>

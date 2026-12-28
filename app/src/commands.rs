@@ -5,11 +5,13 @@
 
 use client_core::{
     AddressError, Changes, DeveloperMode, Instance, InstanceId, Preferences, TabId, parse_address,
+    record::{Sheet, Shown},
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
+    reader::{self, Failure},
     shell::{self, Found, Shell, Snapshot, View},
     tab_menu::{self, Labels},
 };
@@ -119,6 +121,17 @@ pub async fn ui_open_favorite(app: AppHandle, place: usize) -> Reply {
 #[tauri::command]
 pub async fn ui_remove_favorite(app: AppHandle, place: usize) -> Reply {
     shell::remove_favorite(&app, place).map_err(text)
+}
+
+/// The fields of a record, next to those of another instance if there is one.
+#[tauri::command]
+pub async fn ui_read_record(
+    app: AppHandle,
+    instance: InstanceId,
+    record: Shown,
+    with: Option<InstanceId>,
+) -> Result<Sheet, Failure> {
+    reader::compare(&app, instance, &record, with).await
 }
 
 /// Shows the file in its folder. It never opens it: an Odoo user can attach a

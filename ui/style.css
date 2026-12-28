@@ -142,6 +142,38 @@ select { appearance: none; font: inherit; color: inherit; background: linear-gra
 #add > button { padding: 8px 16px; background: var(--accent); color: var(--on-accent); font-weight: 550; }
 #add > button:disabled { opacity: .6; }
 
+/* Hidden tabs stay hidden here too: the page they came from is one key away. */
+[data-view="record"][data-hidden] header { display: none; }
+#record > * { width: min(1120px, 100%); }
+#record nav { margin-bottom: 14px; }
+#record nav button { margin-left: -8px; padding: 4px 8px; color: var(--quiet); }
+#record nav button::before { content: "‹ "; }
+#record nav button:hover { background: var(--strip); color: var(--text); }
+#record h1 { margin-bottom: 0; user-select: text; }
+#record .about { margin-block: 2px 18px; color: var(--quiet); user-select: text; }
+#record form { display: flex; align-items: end; gap: 14px; }
+#record form > label { flex: 0 1 240px; margin: 0; }
+#record form > .check { flex: none; display: flex; align-items: center; gap: 7px; height: 36px; }
+#record .check span { margin: 0; color: var(--text); }
+#record .check input { width: auto; margin: 0; accent-color: var(--accent); }
+#record .notice { min-height: 1.45em; margin-block: 16px 12px; }
+#record .quiet { color: var(--quiet); }
+#record p.quiet { margin-top: 18px; }
+#record .link { padding: 0; color: var(--accent); text-decoration: underline; }
+#record table { border-collapse: collapse; table-layout: fixed; }
+#record th, #record td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; user-select: text; }
+#record th { width: 32%; font-weight: 550; }
+#record thead th { position: sticky; top: -48px; background: var(--page); }
+#record thead th[data-instance]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: var(--instance); }
+#record thead small { display: block; }
+#record th :is(small, code) { color: var(--quiet); font-weight: 400; }
+#record code { font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+#record .written { max-height: 180px; overflow: auto; white-space: pre-wrap; }
+#record .item { display: block; max-width: 100%; margin-left: -5px; padding: 1px 5px; text-align: left; overflow-wrap: anywhere; }
+#record .item:hover { background: var(--strip); }
+#record[data-both] .item[data-alone] { color: var(--accent); font-weight: 550; }
+#record[data-both] tr[data-differs] > th { box-shadow: inset 3px 0 var(--accent); padding-left: 11px; }
+
 /* All there is in ui/seek.html, a view of 340x40px over the page: SEEK in
    crates/core/src/layout.rs. */
 #seek { flex: 1; display: flex; align-items: center; gap: 2px; min-height: 0; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--quiet) 55%, var(--line)); }

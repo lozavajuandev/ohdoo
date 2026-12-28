@@ -7,6 +7,7 @@ mod commands;
 mod downloads;
 #[cfg(target_os = "macos")]
 mod macos;
+mod reader;
 #[cfg(feature = "selftest")]
 mod selftest;
 mod shell;
@@ -93,6 +94,7 @@ pub fn run() {
             commands::ui_stop_finding,
             commands::ui_open_favorite,
             commands::ui_remove_favorite,
+            commands::ui_read_record,
             commands::ui_show_download,
             commands::ui_set_developer_mode,
             commands::ui_set_preferences,

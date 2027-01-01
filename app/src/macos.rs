@@ -27,13 +27,12 @@ use objc2_web_kit::{WKFrameInfo, WKNavigationAction, WKWebView, WKWebsiteDataSto
 use tauri::{
     AppHandle, Manager, Wry,
     menu::{
-        AboutMetadata, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder,
+        AboutMetadata, CheckMenuItem, CheckMenuItemBuilder, Menu, MenuBuilder, MenuItemBuilder,
+        SubmenuBuilder,
     },
     webview::PlatformWebview,
 };
 use tokio::sync::oneshot;
-
-use crate::menu_bar::Checks;
 
 type KeyDown = unsafe extern "C-unwind" fn(&NSView, Sel, &NSEvent);
 type DecidePolicy =
@@ -437,6 +436,25 @@ pub fn started_at_login() -> bool {
     })
 }
 
+/// The entry of the menu of the app that says whether it opens at login.
+struct LoginCheck(CheckMenuItem<Wry>);
+
+/// Makes that entry say how things are. A click turns the check around by itself,
+/// whether or not it could be done.
+pub fn check_login(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(check) = handle.try_state::<LoginCheck>() {
+            let _ = check.0.set_checked(login() == Login::On);
+        }
+    });
+}
+
+pub fn toggle_login(app: &AppHandle) {
+    set_login(login() != Login::On);
+    check_login(app);
+}
+
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let spanish = in_spanish();
     let say = |english: &'static str, other: &'static str| if spanish { other } else { english };
@@ -455,18 +473,13 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         ),
         ..AboutMetadata::default()
     };
-    let menu_bar = say("Show in the Menu Bar", "Mostrar en la barra de menús");
     let login = say("Open at Login", "Abrir al iniciar sesión");
-    // `menu_bar::check` puts the marks once the app knows.
-    let checks = Checks {
-        menu_bar: CheckMenuItemBuilder::with_id("menu-bar", menu_bar).build(app)?,
-        login: CheckMenuItemBuilder::with_id("open-at-login", login).build(app)?,
-    };
+    // `check_login` puts the mark once the app knows.
+    let login = CheckMenuItemBuilder::with_id("open-at-login", login).build(app)?;
     let program = SubmenuBuilder::new(app, "Ohdoo")
         .about_with_text(say("About Ohdoo", "Acerca de Ohdoo"), Some(about))
         .separator()
-        .item(&checks.menu_bar)
-        .item(&checks.login)
+        .item(&login)
         .separator()
         .hide_with_text(say("Hide Ohdoo", "Ocultar Ohdoo"))
         .hide_others_with_text(say("Hide Others", "Ocultar otros"))
@@ -474,7 +487,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .separator()
         .quit_with_text(say("Quit Ohdoo", "Salir de Ohdoo"))
         .build()?;
-    app.manage(checks);
+    app.manage(LoginCheck(login));
     let file = SubmenuBuilder::new(app, say("File", "Archivo"))
         .item(&item("new-tab", "New Tab", "Nueva pestaña", "Cmd+T")?)
         .item(&item(

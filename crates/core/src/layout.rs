@@ -16,8 +16,6 @@ pub struct Preferences {
     pub tabs_side: TabsSide,
     /// Only an edge stays in sight; the tabs come out when the mouse touches it.
     pub tabs_hidden: bool,
-    /// The person took the icon out of the menu bar of macOS.
-    pub menu_bar_hidden: bool,
 }
 
 /// In logical pixels, from the top left corner of the window.
@@ -222,7 +220,6 @@ mod tests {
         let preferences = Preferences {
             tabs_side: side,
             tabs_hidden: hidden,
-            ..Preferences::default()
         };
         arrange(WINDOW, preferences, cover, floating, edge)
     }
@@ -371,7 +368,7 @@ mod tests {
     fn a_tiny_window_never_gives_a_negative_size() {
         let left = Preferences {
             tabs_side: TabsSide::Left,
-            ..Preferences::default()
+            tabs_hidden: false,
         };
         assert_eq!(
             arrange((100.0, 20.0), left, RESTING, true, 0.0).1.width,
@@ -386,6 +383,11 @@ mod tests {
         assert_eq!(
             read(r#"{"tabs_side":"left"}"#).unwrap().tabs_side,
             TabsSide::Left
+        );
+        // What a version with an icon in the menu bar of macOS saved.
+        assert_eq!(
+            read(r#"{"menu_bar_hidden":true}"#).unwrap(),
+            Preferences::default()
         );
     }
 }

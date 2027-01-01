@@ -433,7 +433,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     layout(app)?;
     #[cfg(target_os = "macos")]
     {
-        crate::menu_bar::check(app);
+        crate::macos::check_login(app);
         if quiet {
             hide(app)?;
             // A hidden app keeps its windows out of sight, and they come back with it,
@@ -1666,22 +1666,6 @@ pub fn note(app: &AppHandle, tab: TabId, instance: InstanceId) -> i32 {
     id
 }
 
-/// Goes to the last tab of an instance, which has its messages like the others, or to a
-/// new one.
-#[cfg(target_os = "macos")]
-pub fn go_to(app: &AppHandle, instance: InstanceId) -> tauri::Result<()> {
-    come_forward(app)?;
-    let shell = app.state::<Shell>();
-    let recent = shell.lock().tabs.last_of(instance);
-    match recent {
-        Some(tab) => activate_tab(app, tab),
-        None => match shell.instance(instance) {
-            Some(one) => open_tab(app, instance, one.address).map(|_| ()),
-            None => Ok(()),
-        },
-    }
-}
-
 /// Goes to the tab a notification came from, or to another one of its instance
 /// if it was closed.
 pub fn answer_notification(app: &AppHandle, notification: i32) -> tauri::Result<()> {
@@ -2012,8 +1996,6 @@ fn changed(app: &AppHandle) {
     if let (Some(unread), Ok(window)) = (unread, window(app)) {
         let _ = window.set_badge_count((unread > 0).then_some(unread.into()));
     }
-    #[cfg(target_os = "macos")]
-    crate::menu_bar::update(app);
     let snapshot = shell.snapshot();
     let _ = app.emit_to(SEEKER, "finding", snapshot.finding);
     let _ = app.emit_to(UI, "state", snapshot);

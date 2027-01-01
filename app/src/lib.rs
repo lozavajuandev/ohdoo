@@ -9,8 +9,6 @@ mod commands;
 mod downloads;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "macos")]
-mod menu_bar;
 mod reader;
 #[cfg(unix)]
 mod relay;
@@ -138,12 +136,8 @@ pub fn run() {
         });
     #[cfg(target_os = "macos")]
     let builder = builder
-        .manage(menu_bar::MenuBar::default())
         .menu(macos::menu)
-        .on_menu_event(|app, event| {
-            actions::from_menu(app, event.id().as_ref());
-            menu_bar::chosen(app, event.id().as_ref());
-        });
+        .on_menu_event(|app, event| actions::from_menu(app, event.id().as_ref()));
 
     builder
         .build(tauri::generate_context!())

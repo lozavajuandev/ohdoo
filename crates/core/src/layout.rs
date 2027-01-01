@@ -196,6 +196,19 @@ pub fn wants_tabs(side: TabsSide, revealed: bool, at: Option<(f64, f64)>) -> boo
     along < reach
 }
 
+/// Whether there is a reason to look where the cursor is now. Only for hidden
+/// tabs over a page: while they are out, to see it leave them, and while they are
+/// in, to see it touch the edge of a window that has the keyboard, because
+/// another window may lie over ours. The window is asked only when that decides.
+pub fn watches_cursor(
+    hidden: bool,
+    page: bool,
+    revealed: bool,
+    focused: impl FnOnce() -> bool,
+) -> bool {
+    hidden && page && (revealed || focused())
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -326,6 +339,37 @@ mod tests {
             assert!(!wants_tabs(side, true, Some(beyond)), "{side:?}");
             assert!(!wants_tabs(side, true, None), "{side:?}");
         }
+    }
+
+    #[test]
+    fn nobody_looks_for_the_cursor_unless_hidden_tabs_may_move() {
+        let watches =
+            |hidden, page, revealed, focused| watches_cursor(hidden, page, revealed, || focused);
+        // Tabs in sight stay where they are, and hidden ones only move over a page.
+        for (revealed, focused) in [(false, true), (true, true), (false, false)] {
+            assert!(!watches(false, true, revealed, focused));
+            assert!(!watches(true, false, revealed, focused));
+        }
+        // They come out in the window that has the keyboard, not under another one.
+        assert!(watches(true, true, false, true));
+        assert!(!watches(true, true, false, false));
+        // Once out they have to go when the cursor leaves, whoever has the keyboard.
+        assert!(watches(true, true, true, false));
+    }
+
+    #[test]
+    fn the_window_is_asked_for_the_keyboard_only_when_that_decides() {
+        let asked = std::cell::Cell::new(0);
+        let focused = || {
+            asked.set(asked.get() + 1);
+            true
+        };
+        watches_cursor(false, true, false, focused);
+        watches_cursor(true, false, false, focused);
+        watches_cursor(true, true, true, focused);
+        assert_eq!(asked.get(), 0);
+        watches_cursor(true, true, false, focused);
+        assert_eq!(asked.get(), 1);
     }
 
     #[test]

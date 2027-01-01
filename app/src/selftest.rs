@@ -395,6 +395,11 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         developer_mode(app, first, &home, &a3)
     });
 
+    #[cfg(target_os = "macos")]
+    report.add(
+        "the box to find a text is made the first time somebody asks, ready to type in",
+        first_box(app, &a3),
+    );
     report.add("a text is found in the page, and in its fields", {
         finding(app, first, &home)
     });
@@ -792,6 +797,30 @@ fn developer_mode(app: &AppHandle, instance: InstanceId, home: &str, other: &Pag
     shell::close_tab(app, page.tab).map_err(text)?;
     same(shell.snapshot().tabs.len(), before - 1)?;
     other.activate()
+}
+
+/// The box to find a text is a webview like a page, and most days nobody asks
+/// for it. The first time it comes as it does every other time.
+#[cfg(target_os = "macos")]
+fn first_box(app: &AppHandle, page: &Page) -> Outcome {
+    if app.get_webview(shell::SEEKER).is_some() {
+        return Err("the box is there before anybody asked for it".into());
+    }
+    page.activate()?;
+    shell::find_in_page(app).map_err(text)?;
+    box_is_over(app, page, true)?;
+    let the_box = Page {
+        app: app.clone(),
+        tab: page.tab,
+        webview: app.get_webview(shell::SEEKER).ok_or("no box")?,
+    };
+    wait("the field of the box to be ready to type in", || {
+        // Also false while the box still loads and has no field.
+        let field = "document.activeElement?.matches('#seek input') ?? false";
+        (the_box.js(field) == Ok(true.into())).then_some(())
+    })?;
+    tauri::async_runtime::block_on(shell::stop_finding(app)).map_err(text)?;
+    box_is_over(app, page, false)
 }
 
 /// Looks for a text the way the interface does, from its own field.

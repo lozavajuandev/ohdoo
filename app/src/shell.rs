@@ -15,7 +15,7 @@ use client_core::{
     arrange, corner, decide, for_new_tab, give_colors, glide, has_credentials, is_inside,
     is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
     record::{self, Shown},
-    wants_tabs,
+    wants_tabs, watches_cursor,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{
@@ -90,6 +90,10 @@ const WATCH_CURSOR: bool = cfg!(not(target_os = "linux"));
 const HIDDEN_EDGE: f64 = if WATCH_CURSOR { 0.0 } else { EDGE };
 /// How often to look where the cursor is while the tabs are hidden.
 const WATCH: Duration = Duration::from_millis(40);
+/// How long to wait at most while there is nothing to look for. Whatever changes
+/// that says so, and this is for the day that something forgets: without the tabs
+/// the person has little else to bring them out with.
+const WATCH_AGAIN: Duration = Duration::from_secs(5);
 /// A cursor that slips off the tabs for less than this does not hide them.
 const LEAVE: Duration = Duration::from_millis(300);
 
@@ -97,9 +101,14 @@ pub struct Shell {
     state: Mutex<State>,
     pub folder: PathBuf,
     changed: Notify,
+    /// Wakes whoever watches the cursor: the tabs, what is in front or who has the
+    /// keyboard may be different now.
+    look: Notify,
     /// Held by whoever puts the watchers in order: two at once would give an
     /// instance two of them.
     watching: Mutex<()>,
+    /// Held by whoever makes the box to find a text: two at once would make two.
+    seeking: Mutex<()>,
 }
 
 /// What the window shows.
@@ -516,7 +525,9 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         }),
         folder,
         changed: Notify::new(),
+        look: Notify::new(),
         watching: Mutex::new(()),
+        seeking: Mutex::new(()),
     });
 
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
@@ -551,16 +562,14 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         LogicalPosition::new(0.0, 0.0),
         LogicalSize::new(1280.0, 800.0),
     )?;
-    let seeker = window.add_child(
-        own_webview(SEEKER, "seek.html").focused(false),
-        LogicalPosition::new(-SEEK.0, 0.0),
-        LogicalSize::new(SEEK.0, SEEK.1),
-    )?;
-    seeker.hide()?;
+    // Only macOS waits for somebody to ask for the box to find a text. There it
+    // takes a moment to make; elsewhere nobody has measured it, and what the person
+    // types meanwhile would go to the page.
+    #[cfg(not(target_os = "macos"))]
+    seeker(app)?.hide()?;
     #[cfg(target_os = "macos")]
     {
         ui.with_webview(|platform| crate::macos::install(&platform))?;
-        seeker.with_webview(|platform| crate::macos::round_corners(&platform))?;
         let handle = app.clone();
         crate::macos::watch_sight(&window, move |seen| set_seen(&handle, seen));
     }
@@ -579,13 +588,16 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
             api.prevent_close();
             let _ = hide(&handle);
         }
-        #[cfg(target_os = "macos")]
-        WindowEvent::Focused(true) => {
+        WindowEvent::Focused(_focused) => {
             let shell = handle.state::<Shell>();
-            shell.lock().hidden.uncover(Instant::now());
+            // Hidden tabs come out only in the window that has the keyboard.
+            shell.look.notify_one();
+            #[cfg(target_os = "macos")]
+            match _focused {
+                true => shell.lock().hidden.uncover(Instant::now()),
+                false => notice_hiding(&handle),
+            }
         }
-        #[cfg(target_os = "macos")]
-        WindowEvent::Focused(false) => notice_hiding(&handle),
         _ => {}
     });
     layout(app)?;
@@ -672,22 +684,32 @@ async fn keep_session(app: AppHandle) {
 
 /// Brings hidden tabs out when the cursor touches the edge of the window, and
 /// hides them again when it leaves them. Our interface also hides them when
-/// the mouse leaves it, but nothing of it is in sight to bring them out.
+/// the mouse leaves it, but nothing of it is in sight to bring them out. While
+/// there is nothing to look for, it waits until something changes and hardly
+/// looks.
 async fn watch_cursor(app: AppHandle) {
+    let shell = app.state::<Shell>();
     let mut away_since = None;
     loop {
-        tokio::time::sleep(WATCH).await;
-        let snapshot = app.state::<Shell>().snapshot();
-        let Ok(window) = window(&app) else { continue };
-        if snapshot.view != View::Page || !snapshot.preferences.tabs_hidden {
+        let (preferences, page, revealed) = {
+            let state = shell.lock();
+            let page = state.view == View::Page && state.tabs.active().is_some();
+            (state.preferences, page, state.revealed)
+        };
+        let window = window(&app).ok();
+        let focused = || {
+            let window = window.as_ref();
+            window.is_some_and(|window| window.is_focused().unwrap_or(false))
+        };
+        if !watches_cursor(preferences.tabs_hidden, page, revealed, focused) {
             away_since = None;
+            let _ = tokio::time::timeout(WATCH_AGAIN, shell.look.notified()).await;
             continue;
         }
-        let at = cursor(&window).ok().flatten();
-        let wanted = wants_tabs(snapshot.preferences.tabs_side, snapshot.revealed, at);
-        if !snapshot.revealed {
-            // Not through another window that lies over ours.
-            if wanted && window.is_focused().unwrap_or(false) {
+        let at = window.and_then(|window| cursor(&window).ok().flatten());
+        let wanted = wants_tabs(preferences.tabs_side, revealed, at);
+        if !revealed {
+            if wanted {
                 let _ = reveal_tabs(&app, true);
             }
         } else if wanted {
@@ -696,6 +718,7 @@ async fn watch_cursor(app: AppHandle) {
             away_since = None;
             let _ = reveal_tabs(&app, false);
         }
+        tokio::time::sleep(WATCH).await;
     }
 }
 
@@ -1072,7 +1095,7 @@ pub struct Found {
 }
 
 /// Shows the box to find a text over the active page, or goes back to it. Nothing
-/// else moves.
+/// else moves. Not for the main thread: on macOS the first time makes the box.
 pub fn find_in_page(app: &AppHandle) -> tauri::Result<()> {
     let shell = app.state::<Shell>();
     let shows = shell.snapshot().finding.is_some();
@@ -1084,13 +1107,36 @@ pub fn find_in_page(app: &AppHandle) -> tauri::Result<()> {
         state.finding = Some(active);
         state.finds = state.finds.wrapping_add(1);
     }
+    // Without a box nobody is looking for anything.
+    let seeker = seeker(app).inspect_err(|_| shell.lock().finding = None)?;
     // On macOS the pages stay behind, and GTK raises what it shows. On Windows what the
     // window got last is on top. That can be a page, so the window gets the box again.
-    if let (true, false, Some(seeker)) = (cfg!(windows), shows, app.get_webview(SEEKER)) {
+    if cfg!(windows) && !shows {
         seeker.reparent(&window(app)?)?;
     }
     place_seeker(app)?;
     focus_front(app)
+}
+
+/// The box to find a text, made if it is not there yet, and then it stays. On
+/// macOS that is the first time somebody asks for it: it takes a process of the
+/// engine like a page, and most days nobody asks. Not for the main thread once
+/// the app runs.
+fn seeker(app: &AppHandle) -> tauri::Result<Webview> {
+    let shell = app.state::<Shell>();
+    let _turn = shell.seeking.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(seeker) = app.get_webview(SEEKER) {
+        return Ok(seeker);
+    }
+    let seeker = window(app)?.add_child(
+        own_webview(SEEKER, "seek.html").focused(false),
+        // Next to the window, until it is put in its place.
+        LogicalPosition::new(-SEEK.0, 0.0),
+        LogicalSize::new(SEEK.0, SEEK.1),
+    )?;
+    #[cfg(target_os = "macos")]
+    seeker.with_webview(|platform| crate::macos::round_corners(&platform))?;
+    Ok(seeker)
 }
 
 /// Marks a text in the active page. The step is 0 to look for it, and 1 or -1 to
@@ -2595,6 +2641,7 @@ fn place_now(app: &AppHandle) -> tauri::Result<()> {
 fn changed(app: &AppHandle) {
     let shell = app.state::<Shell>();
     shell.changed.notify_one();
+    shell.look.notify_one();
     let unread = {
         let mut state = shell.lock();
         let unread = state.tabs.unread(state.heard());

@@ -23,6 +23,7 @@ pub use instance::{
 };
 pub use layout::{
     Area, Cover, EDGE, GLIDE, Preferences, SEEK, TabsSide, arrange, corner, glide, wants_tabs,
+    watches_cursor,
 };
 pub use limit::RateLimiter;
 pub use link::{SCHEME, has_credentials, is_web_link, linked_page, other_browser};

@@ -1,5 +1,6 @@
 use std::{
-    collections::BTreeMap,
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap},
     time::{Duration, Instant},
 };
 
@@ -30,6 +31,9 @@ pub struct Tab {
     pub developer_mode: Option<DeveloperMode>,
     /// Pinned tabs go first, and only leave when the person closes them one by one.
     pub pinned: bool,
+    /// Set while its page takes too much memory: how much, in tenths of a
+    /// gigabyte, which is as fine as the tab says it.
+    pub heavy: Option<u32>,
     /// Counts the pages this tab has had, so that a new one never takes the
     /// name of one that is still closing.
     #[serde(skip)]
@@ -69,6 +73,13 @@ fn count(title: &str) -> Option<(u32, &str)> {
 /// A title without that number.
 pub fn plain_title(title: &str) -> &str {
     count(title).map_or(title, |(_, rest)| rest)
+}
+
+/// A weight in bytes as a tab says it: in tenths of a gigabyte.
+fn tenths(bytes: u64) -> u32 {
+    const TENTH: u64 = (1 << 30) / 10;
+    let tenths = bytes.saturating_add(TENTH / 2) / TENTH;
+    u32::try_from(tenths).unwrap_or(u32::MAX)
 }
 
 /// The open tabs as they are kept on disk.
@@ -180,6 +191,7 @@ impl Tabs {
             asleep: true,
             developer_mode: None,
             pinned: false,
+            heavy: None,
             page: 0,
             left: Instant::now(),
         }
@@ -306,6 +318,7 @@ impl Tabs {
         tab.title = plain_title(&tab.title).to_owned();
         tab.url = without_mode(&tab.url);
         tab.developer_mode = None;
+        tab.heavy = None;
         Some(tab.clone())
     }
 
@@ -332,6 +345,39 @@ impl Tabs {
             .collect();
         idle.sort_by_key(|tab| tab.left);
         idle.into_iter().map(|tab| tab.id).collect()
+    }
+
+    /// Marks the awake tabs whose page takes `ceiling` bytes or more, from what
+    /// each page weighs. A page that nobody could weigh is not heavy. Returns
+    /// whether the tabs would say something else now.
+    pub fn weigh(&mut self, weights: &HashMap<TabId, u64>, ceiling: u64) -> bool {
+        let mut differs = false;
+        for tab in &mut self.list {
+            let weight = weights.get(&tab.id).copied().filter(|_| !tab.asleep);
+            let heavy = weight.filter(|weight| *weight >= ceiling).map(tenths);
+            differs |= std::mem::replace(&mut tab.heavy, heavy) != heavy;
+        }
+        differs
+    }
+
+    /// The heavy pages that nobody has looked at for `grace`, the heaviest first.
+    /// They sleep under the rules of the idle ones, only sooner.
+    pub fn heavy(&self, now: Instant, grace: Duration) -> Vec<TabId> {
+        let idle = self.idle(now, grace).into_iter();
+        let mut heavy: Vec<&Tab> = idle.filter_map(|id| self.get(id)).collect();
+        heavy.retain(|tab| tab.heavy.is_some());
+        // The order of the idle ones stays among those that weigh the same.
+        heavy.sort_by_key(|tab| Reverse(tab.heavy));
+        heavy.into_iter().map(|tab| tab.id).collect()
+    }
+
+    /// Counts another page for an awake tab, to take the place of the one it has.
+    /// That one can be in sight, or the only one of its instance.
+    pub fn renew(&mut self, id: TabId) -> Option<Tab> {
+        let tab = self.get_mut(id).filter(|tab| !tab.asleep)?;
+        tab.page += 1;
+        tab.heavy = None;
+        Some(tab.clone())
     }
 
     /// One sleeping tab for each instance that has no page to receive messages.
@@ -763,6 +809,80 @@ mod tests {
         assert_eq!(tabs.closable(ids[3], true), []);
         // The person can still ask for it.
         assert!(tabs.sleep(ids[0]).is_some());
+    }
+
+    const MINUTE: Duration = Duration::from_secs(60);
+    const CEILING: u64 = 600 << 20;
+
+    fn megabytes(of: &[(TabId, u64)]) -> HashMap<TabId, u64> {
+        of.iter().map(|(id, weight)| (*id, weight << 20)).collect()
+    }
+
+    #[test]
+    fn a_heavy_page_does_not_wait_as_long_to_sleep() {
+        let (mut tabs, ids) = tabs(4);
+        let weights = [(ids[0], 700), (ids[1], 599), (ids[2], 1500), (ids[3], 2000)];
+        tabs.weigh(&megabytes(&weights), CEILING);
+        // Not at once: the person may be going from one tab to another and back.
+        assert_eq!(tabs.heavy(Instant::now(), MINUTE), []);
+        // The heaviest first. The one in sight stays, and the light one waits like
+        // any other.
+        let later = Instant::now() + MINUTE;
+        assert_eq!(tabs.heavy(later, MINUTE), [ids[2], ids[0]]);
+        assert_eq!(tabs.idle(later, MINUTE), [ids[0], ids[1], ids[2]]);
+        assert_eq!(tabs.idle(later, LATER), []);
+    }
+
+    #[test]
+    fn a_heavy_page_that_cannot_sleep_keeps_its_mark() {
+        let (mut tabs, ids) = tabs(3);
+        let alone = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
+        tabs.pin(ids[0], true);
+        tabs.activate(ids[2]);
+        let weights = [(ids[0], 900), (ids[1], 800), (ids[2], 700), (alone, 900)];
+        tabs.weigh(&megabytes(&weights), CEILING);
+        // One is pinned, one is in sight and one is the only page of its instance.
+        assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE), [ids[1]]);
+        assert!(tabs.list().iter().all(|tab| tab.heavy.is_some()));
+        // The mark goes with the page.
+        assert_eq!(tabs.sleep(ids[1]).unwrap().heavy, None);
+        assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE), []);
+    }
+
+    #[test]
+    fn weighing_only_counts_when_the_tabs_would_say_something_else() {
+        let (mut tabs, ids) = tabs(2);
+        let heavy = |tabs: &Tabs| tabs.get(ids[0]).unwrap().heavy;
+        assert!(!tabs.weigh(&megabytes(&[(ids[0], 599)]), CEILING));
+        assert!(tabs.weigh(&megabytes(&[(ids[0], 600)]), CEILING));
+        assert_eq!(heavy(&tabs), Some(6));
+        assert!(tabs.weigh(&megabytes(&[(ids[0], 1434)]), CEILING));
+        assert_eq!(heavy(&tabs), Some(14));
+        // A little more reads the same: 1.4 GB.
+        assert!(!tabs.weigh(&megabytes(&[(ids[0], 1440)]), CEILING));
+        assert!(tabs.weigh(&megabytes(&[(ids[0], 1500)]), CEILING));
+        assert_eq!(heavy(&tabs), Some(15));
+        // A page that nobody could weigh is not heavy, and one that is gone even less.
+        assert!(tabs.weigh(&HashMap::new(), CEILING));
+        assert_eq!(heavy(&tabs), None);
+        assert!(tabs.sleep(ids[0]).is_some());
+        assert!(!tabs.weigh(&megabytes(&[(ids[0], 1500)]), CEILING));
+        assert_eq!(heavy(&tabs), None);
+    }
+
+    #[test]
+    fn a_new_page_in_place_of_a_heavy_one_starts_light() {
+        let (mut tabs, ids) = tabs(2);
+        tabs.weigh(&megabytes(&[(ids[1], 900)]), CEILING);
+        let before = tabs.get(ids[1]).unwrap().page;
+        // Also the one in sight, which could not sleep.
+        let renewed = tabs.renew(ids[1]).unwrap();
+        assert_ne!(renewed.page, before);
+        assert_eq!((renewed.heavy, renewed.asleep), (None, false));
+        assert_eq!(tabs.get(ids[1]), Some(&renewed));
+        // A tab without a page has none to replace.
+        assert!(tabs.sleep(ids[0]).is_some());
+        assert!(tabs.renew(ids[0]).is_none());
     }
 
     #[test]

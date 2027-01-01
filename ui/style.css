@@ -43,11 +43,14 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .tab > .title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab > .title::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--instance); }
 .tab > .close { width: 20px; height: 20px; margin-right: 5px; padding: 0; line-height: 1; }
+/* Its page takes too much memory, and a click loads it again. */
+.tab > .heavy { width: 20px; height: 20px; padding: 0; line-height: 1; color: var(--danger); }
 .tab[data-asleep] > .title > span { opacity: .65; }
 .tab[data-asleep] > .title::before { background: none; box-shadow: inset 0 0 0 1.5px var(--instance); }
 /* Pinned tabs are narrow and show a pin with the color of the instance. */
 .tab[data-pinned] { width: 120px; }
 .tab[data-pinned] > .title { padding-right: 10px; }
+.tab[data-pinned] > .heavy { margin-right: 5px; }
 .tab[data-pinned] > .title::before { width: 12px; height: 12px; margin-left: -2px; border-radius: 0; box-shadow: none; background: var(--instance); clip-path: path("M3.5 0h5v1.2l-.8.6v3L10 6.8V8H6.6v4H5.4V8H2V6.8L4.3 4.8v-3l-.8-.6z"); }
 .tab[data-pinned][data-asleep] > .title::before { opacity: .55; }
 .tab[data-starred]:not([data-pinned]) > .title::after { content: "★"; flex: none; font-size: 11px; color: var(--quiet); }

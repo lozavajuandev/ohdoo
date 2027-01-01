@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ui-renew-tab"
+description = "Enables the ui_renew_tab command without any pre-configured scope."
+commands.allow = ["ui_renew_tab"]
+
+[[permission]]
+identifier = "deny-ui-renew-tab"
+description = "Denies the ui_renew_tab command without any pre-configured scope."
+commands.deny = ["ui_renew_tab"]

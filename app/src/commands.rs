@@ -84,6 +84,12 @@ pub async fn ui_close_tab(app: AppHandle, tab: TabId) -> Reply {
     shell::close_tab(&app, tab).map_err(text)
 }
 
+/// For the mark of a tab whose page takes too much memory.
+#[tauri::command]
+pub async fn ui_renew_tab(app: AppHandle, tab: TabId) -> Reply {
+    shell::renew(&app, tab).await.map_err(text)
+}
+
 #[tauri::command]
 pub async fn ui_reopen_tab(app: AppHandle, place: usize) -> Reply {
     shell::reopen_tab(&app, place).map_err(text)

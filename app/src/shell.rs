@@ -55,6 +55,10 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const DEVELOPER_MODE: &str = "typeof window.odoo?.debug === 'string' ? odoo.debug : null";
 
 const SLEEP_AFTER: Duration = Duration::from_secs(15 * 60);
+/// A page that takes this many bytes of memory is heavy, and does not wait that long.
+const HEAVY: u64 = 700 * 1024 * 1024;
+/// Long enough to go to another tab and come back without finding it asleep.
+const HEAVY_SLEEP_AFTER: Duration = Duration::from_secs(60);
 /// About one screen refresh.
 const FRAME: Duration = Duration::from_millis(16);
 /// Where the app watches the cursor, hidden tabs leave nothing in sight and
@@ -369,7 +373,11 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
     tauri::async_runtime::spawn(keep_session(app.clone()));
-    tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
+    // The self-test rests the tabs by itself, with its own limits, and the ones of
+    // every day would undo what it measures.
+    if cfg!(not(feature = "selftest")) {
+        tauri::async_runtime::spawn(rest_idle_tabs(app.clone()));
+    }
     app.manage(reader::Readers::default());
     tauri::async_runtime::spawn(reader::tidy(app.clone()));
     #[cfg(unix)]
@@ -543,14 +551,72 @@ async fn rest_idle_tabs(app: AppHandle) {
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
         rest(&app, SLEEP_AFTER).await;
+        rest_heavy(&app, HEAVY, HEAVY_SLEEP_AFTER).await;
     }
 }
 
 /// Closes the pages nobody has looked at for `limit`. Their tabs stay.
 pub async fn rest(app: &AppHandle, limit: Duration) {
+    let idle = app.state::<Shell>().lock().tabs.idle(Instant::now(), limit);
+    rest_tabs(app, idle).await;
+}
+
+/// Weighs the pages and closes the ones of `ceiling` bytes or more that nobody has
+/// looked at for `grace`: one of them can take more memory than all the others
+/// together. A heavy one that stays says so on its tab.
+pub async fn rest_heavy(app: &AppHandle, ceiling: u64, grace: Duration) {
+    let weights = weights(app).await;
+    let (marked, heavy) = {
+        let shell = app.state::<Shell>();
+        let mut state = shell.lock();
+        let marked = state.tabs.weigh(&weights, ceiling);
+        (marked, state.tabs.heavy(Instant::now(), grace))
+    };
+    // Not every minute: only when a tab has something else to show.
+    if marked {
+        changed(app);
+    }
+    rest_tabs(app, heavy).await;
+}
+
+/// How many bytes the page of each awake tab takes, where the system says it.
+async fn weights(app: &AppHandle) -> HashMap<TabId, u64> {
+    let awake: Vec<TabId> = {
+        let shell = app.state::<Shell>();
+        let state = shell.lock();
+        let awake = state.tabs.list().iter().filter(|tab| !tab.asleep);
+        awake.map(|tab| tab.id).collect()
+    };
+    let mut weights = HashMap::new();
+    for id in awake {
+        if let Some(weight) = weight(app, id).await {
+            weights.insert(id, weight);
+        }
+    }
+    weights
+}
+
+/// How many bytes the page of a tab takes.
+#[cfg(target_os = "macos")]
+pub async fn weight(app: &AppHandle, id: TabId) -> Option<u64> {
+    let (sender, receiver) = oneshot::channel();
+    let asked = page_of(app, id)?.with_webview(move |platform| {
+        let _ = sender.send(crate::macos::footprint(&platform));
+    });
+    asked.ok()?;
+    receiver.await.ok().flatten()
+}
+
+/// Only macOS says it for now, so elsewhere no page is ever heavy.
+#[cfg(not(target_os = "macos"))]
+pub async fn weight(_app: &AppHandle, _id: TabId) -> Option<u64> {
+    None
+}
+
+/// Closes the pages of these tabs, except the ones that would lose something.
+async fn rest_tabs(app: &AppHandle, tabs: Vec<TabId>) {
     let shell = app.state::<Shell>();
-    let idle = shell.lock().tabs.idle(Instant::now(), limit);
-    for id in idle {
+    for id in tabs {
         let webview = {
             let state = shell.lock();
             if state.downloads.is_running(id) {
@@ -571,13 +637,20 @@ fn put_to_sleep(app: &AppHandle, id: TabId, webview: &Webview) {
     update_tab(app, id, None, webview.url().ok());
     let shell = app.state::<Shell>();
     let mut state = shell.lock();
-    if state.tabs.sleep(id).is_some() {
+    // The tab may have got another page while this one answered.
+    if has_page(&state, id, webview) && state.tabs.sleep(id).is_some() {
         // The marks go with the page.
         state.finding.take_if(|finding| *finding == id);
         drop(state);
         let _ = webview.close();
         changed(app);
     }
+}
+
+/// Whether this is still the page of the tab.
+fn has_page(state: &State, id: TabId, webview: &Webview) -> bool {
+    let tab = state.tabs.get(id);
+    tab.is_some_and(|tab| tab_label(tab) == webview.label())
 }
 
 /// The page of a tab, if it has one.
@@ -1402,6 +1475,50 @@ pub fn address(app: &AppHandle, id: TabId) -> Option<Url> {
 
 pub fn reload(app: &AppHandle, id: TabId) -> tauri::Result<()> {
     page_of(app, id).map_or(Ok(()), |webview| webview.reload())
+}
+
+/// Loads the page of a tab again in a new process of the engine. A reload keeps
+/// the process, which does not give back the memory that the page took. A page
+/// that says it would lose something only reloads, so that it can save. One that
+/// does not answer has hung, and the person asked. Not for the main thread.
+pub async fn renew(app: &AppHandle, id: TabId) -> tauri::Result<()> {
+    let Some(old) = page_of(app, id) else {
+        return Ok(());
+    };
+    let shell = app.state::<Shell>();
+    let saving = shell.lock().downloads.is_running(id);
+    if saving || ask(&old, BUSY, PATIENCE).await.as_deref() == Some("true") {
+        return old.reload();
+    }
+    // Odoo changes the address without loading a page.
+    update_tab(app, id, None, old.url().ok());
+    let renewed = {
+        let mut state = shell.lock();
+        let instance = state.tabs.get(id).map(|tab| tab.instance);
+        let instance = instance.and_then(|id| state.instances.iter().find(|i| i.id == id));
+        let instance = instance.cloned();
+        // Two clicks in a row ask twice, and only one of them finds this page.
+        let tab = instance.as_ref().filter(|_| has_page(&state, id, &old));
+        let tab = tab.and_then(|_| state.tabs.renew(id));
+        if tab.is_some() {
+            // The marks go with the page.
+            state.finding.take_if(|finding| *finding == id);
+        }
+        tab.zip(instance)
+    };
+    let Some((tab, instance)) = renewed else {
+        return Ok(());
+    };
+    let _ = old.close();
+    if let Err(error) = add_page(app, &instance, &tab) {
+        // Without a page it is asleep, and the next click loads it.
+        if let Some(tab) = shell.lock().tabs.get_mut(id) {
+            tab.asleep = true;
+        }
+        changed(app);
+        return Err(error);
+    }
+    layout(app)
 }
 
 /// Loads the active page again and asks the server for its files too, instead of

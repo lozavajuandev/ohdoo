@@ -16,6 +16,7 @@
     "allow-ui-open-tab",
     "allow-ui-activate-tab",
     "allow-ui-close-tab",
+    "allow-ui-renew-tab",
     "allow-ui-move-tab",
     "allow-ui-show-tab-menu",
     "allow-ui-reopen-tab",

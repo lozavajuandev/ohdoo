@@ -1,4 +1,5 @@
-//! Four corrections to how Tauri behaves on macOS, plus the menu and opening at login.
+//! Four corrections to how Tauri behaves on macOS, plus the menu, opening at login
+//! and what a page weighs.
 //!
 //! Two replace one Objective-C method and call the original, one adds a method
 //! that is missing and the last changes the keys of the menu. Remove each one
@@ -290,6 +291,30 @@ pub fn reload_from_origin(webview: &PlatformWebview) {
     unsafe {
         let view = &*webview.inner().cast::<WKWebView>();
         view.reloadFromOrigin();
+    }
+}
+
+/// How many bytes of memory the process of a page takes, which is the number that
+/// Activity Monitor shows for it. `None` if the page has no process, or if WebKit
+/// no longer says which one it is: that method is private.
+pub fn footprint(webview: &PlatformWebview) -> Option<u64> {
+    let process = sel!(_webProcessIdentifier);
+    // SAFETY: the webview is valid during `with_webview`, on the main thread, and
+    // gets the selector only if it answers it: it takes nothing and returns a
+    // `pid_t`. The system writes one `rusage_info_v2` where the pointer says, which
+    // is what the flavor asks for and what is there. Zeros are valid in all its fields.
+    unsafe {
+        let view = &*webview.inner().cast::<AnyObject>();
+        if !view.class().responds_to(process) {
+            return None;
+        }
+        let pid: libc::pid_t = msg_send![view, _webProcessIdentifier];
+        if pid <= 0 {
+            return None;
+        }
+        let mut usage: libc::rusage_info_v2 = mem::zeroed();
+        let read = libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, (&raw mut usage).cast());
+        (read == 0).then_some(usage.ri_phys_footprint)
     }
 }
 

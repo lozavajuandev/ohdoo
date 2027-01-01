@@ -101,6 +101,7 @@ pub fn run() {
             commands::ui_open_tab,
             commands::ui_activate_tab,
             commands::ui_close_tab,
+            commands::ui_renew_tab,
             commands::ui_move_tab,
             commands::ui_show_tab_menu,
             commands::ui_reopen_tab,

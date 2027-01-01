@@ -602,6 +602,22 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         );
         a3.activate()?;
         shell::close_tabs(app, &[heavy.tab, light.tab]).map_err(text)?;
+        report.add(
+            "pages that take too much together sleep, the most forgotten first, until the rest fits",
+            {
+                let old = Page::open(app, first, &format!("{home}/old"))?;
+                let new = Page::open(app, first, &format!("{home}/new"))?;
+                let outcome = fitting(app, [&old, &new], &a3);
+                shell::close_tabs(app, &[old.tab, new.tab]).map_err(text)?;
+                outcome
+            },
+        );
+        report.add("the app knows how short of memory the system is", {
+            match crate::macos::memory_pressure() {
+                Some(1 | 2 | 4) => Ok(()),
+                level => Err(format!("the system says {level:?}")),
+            }
+        });
     }
     // A third account with one tab, which sleeps and wakes.
     let third = instance(app, "three", &home)?;
@@ -610,6 +626,21 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     report.add(
         "a heavy page sleeps even as the last one of its instance, and a watcher takes its place",
         resting_alone(app, lone, third, &a3),
+    );
+    #[cfg(target_os = "macos")]
+    report.add(
+        "a heavy page in front sleeps once nobody sees the window",
+        resting_unseen(app, lone, third),
+    );
+    #[cfg(target_os = "macos")]
+    report.add(
+        "a tab that slept in front wakes by itself when the window comes back",
+        waking_seen(app, lone, third),
+    );
+    #[cfg(target_os = "macos")]
+    report.add(
+        "the app knows whether anybody can see its window, and a heavy page stays while they can",
+        seeing(app, lone),
     );
     a3.activate()?;
     report.add(
@@ -1679,7 +1710,9 @@ fn load(app: &AppHandle, page: &Page) -> Outcome<u64> {
 
 #[cfg(target_os = "macos")]
 fn rest_heavy_now(app: &AppHandle) {
-    tauri::async_runtime::block_on(shell::rest_heavy(app, CEILING, Duration::ZERO));
+    // Whatever covers the window of the test, the page in sight stays.
+    let (grace, away) = (Duration::ZERO, Duration::MAX);
+    tauri::async_runtime::block_on(shell::rest_heavy(app, CEILING, grace, away));
 }
 
 /// Leaves the first page heavy. Each one has its own process, so the other stays light.
@@ -1832,6 +1865,151 @@ fn resting_alone(app: &AppHandle, tab: TabId, instance: InstanceId, front: &Page
     wait("the watcher to go", || {
         (!has_watcher(app, instance)).then_some(())
     })
+}
+
+/// Puts the heavy pages to sleep as the app does once nobody has seen the window
+/// for some minutes, which for the test is at once.
+#[cfg(target_os = "macos")]
+fn rest_unseen(app: &AppHandle) {
+    let now = Duration::ZERO;
+    tauri::async_runtime::block_on(shell::rest_heavy(app, CEILING, now, now));
+}
+
+/// Nobody looks at the page in front either while the app is hidden, its window is
+/// minimized or covered, or the screen is locked. This leaves the app hidden.
+#[cfg(target_os = "macos")]
+fn resting_unseen(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    let shell = app.state::<Shell>();
+    let window = app.get_window(shell::WINDOW).ok_or("no window")?;
+    let is_awake = || awake(app).contains(&tab);
+    let page = in_front(app, tab)?;
+    load(app, &page)?;
+    // The same request that the close button makes, which hides the app.
+    window.close().map_err(text)?;
+    wait("the window to be out of sight", || shell.unseen().map(drop))?;
+    let since = Instant::now();
+    rest_unseen(app);
+    same((is_awake(), shell.snapshot().active), (false, Some(tab)))?;
+    wait("a watcher in its place", || {
+        has_watcher(app, instance).then_some(())
+    })?;
+
+    // The system uncovers a hidden app to hand it a link for the browser, and the
+    // app hides again. Nobody saw the window then, and the tab sleeps on. The test
+    // says what the system says of the window, which shows nothing under a locked
+    // screen: `seeing` checks that the system says it.
+    shell::come_forward(app).map_err(text)?;
+    wait("the app to come back", || {
+        (hidden(app) == Some(false)).then_some(())
+    })?;
+    let link = "https://elsewhere.test/while-hidden";
+    shell::set_seen(app, true);
+    shell::follow_link(app, &link.parse().map_err(text)?).map_err(text)?;
+    shell::set_seen(app, false);
+    wait("the app to hide again", || {
+        (hidden(app) == Some(true)).then_some(())
+    })?;
+    thread::sleep(Duration::from_millis(1500));
+    same(is_awake(), false)?;
+    let (hidden_for, unseen) = (since.elapsed(), shell.unseen());
+    if unseen < Some(hidden_for) {
+        return Err(format!(
+            "out of sight for {unseen:?}, after {hidden_for:?} hidden"
+        ));
+    }
+    Ok(())
+}
+
+/// The person comes back to a window whose tab in front went to sleep, and its
+/// page loads without a click.
+#[cfg(target_os = "macos")]
+fn waking_seen(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    shell::come_forward(app).map_err(text)?;
+    // As in `resting_unseen`, the test says it too.
+    shell::set_seen(app, true);
+    let woken = wait("the tab to wake by itself", || {
+        let page = awake(app)
+            .contains(&tab)
+            .then(|| shell::active_webview(app));
+        page.flatten().map(drop)
+    });
+    // Whatever happened, the checks that follow need its page.
+    let page = in_front(app, tab)?;
+    woken?;
+    wait("the watcher to go", || {
+        (!has_watcher(app, instance)).then_some(())
+    })?;
+    // Another page, which has piled up nothing yet.
+    same(page.js("typeof window.ballast")?, "undefined".into())
+}
+
+/// Only the system knows whether anybody can see the window, and nobody can while
+/// the app is hidden. While somebody can, the page in front stays however heavy.
+#[cfg(target_os = "macos")]
+fn seeing(app: &AppHandle, tab: TabId) -> Outcome {
+    let shell = app.state::<Shell>();
+    let window = app.get_window(shell::WINDOW).ok_or("no window")?;
+    let in_sight = || {
+        to_the_front(app)?;
+        wait("the window to be in sight", || {
+            shell.unseen().is_none().then_some(())
+        })
+    };
+    let page = in_front(app, tab)?;
+    in_sight()?;
+    load(app, &page)?;
+    rest_unseen(app);
+    same(awake(app).contains(&tab), true)?;
+    // The same request that the close button makes, which hides the app.
+    window.close().map_err(text)?;
+    wait("the window to be out of sight", || shell.unseen().map(drop))?;
+    shell::come_forward(app).map_err(text)?;
+    in_sight()
+}
+
+/// What the pages of the tabs and of the watchers take together.
+#[cfg(target_os = "macos")]
+fn taken(app: &AppHandle) -> u64 {
+    let tabs = awake(app).into_iter();
+    let tabs = tabs.filter_map(|tab| weight(app, tab).ok());
+    let instances = app.state::<Shell>().snapshot().instances;
+    let watchers = instances.iter().filter_map(|one| {
+        let watcher = app.get_webview(&shell::watcher_label(one.id))?;
+        footprint(&watcher)
+    });
+    tabs.chain(watchers).sum()
+}
+
+/// Several pages of a middle size take more than a heavy one. The two that come
+/// in are loaded, and are the ones that nobody has looked at for longest.
+#[cfg(target_os = "macos")]
+fn fitting(app: &AppHandle, [old, new]: [&Page; 2], front: &Page) -> Outcome {
+    // At once, for the test. Whatever covers its window, the page in sight stays.
+    let fit = |budget| {
+        let (grace, away) = (Duration::ZERO, Duration::MAX);
+        tauri::async_runtime::block_on(shell::rest_to_fit(app, budget, grace, away));
+    };
+    let stay = || {
+        let left = awake(app);
+        [old.tab, new.tab, front.tab].map(|tab| left.contains(&tab))
+    };
+    load(app, old)?;
+    load(app, new)?;
+    // The pages of the other checks were looked at after these two.
+    for tab in awake(app) {
+        if tab != old.tab && tab != new.tab {
+            shell::activate_tab(app, tab).map_err(text)?;
+        }
+    }
+    front.activate()?;
+
+    // Room for all but half of the oldest: it goes, and then the rest fits.
+    fit(taken(app).saturating_sub(weight(app, old.tab)? / 2));
+    same(stay(), [false, true, true])?;
+    // With room for nothing, as when the system runs short of memory, everything
+    // out of sight goes. The watchers and the page in sight stay.
+    fit(0);
+    same(stay(), [false, false, true])
 }
 
 fn resting_when_asked(app: &AppHandle, tab: TabId, instance: InstanceId, front: &Page) -> Outcome {

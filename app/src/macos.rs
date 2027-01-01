@@ -1,12 +1,12 @@
-//! Four corrections to how Tauri behaves on macOS, plus the menu, opening at login
-//! and what a page weighs.
+//! Four corrections to how Tauri behaves on macOS, plus the menu, opening at login,
+//! what a page weighs and whether anybody can see the window.
 //!
 //! Two replace one Objective-C method and call the original, one adds a method
 //! that is missing and the last changes the keys of the menu. Remove each one
 //! when upstream fixes the problem; `selftest` shows whether it is still needed.
 #![allow(unsafe_code)]
 
-use std::{cell::Cell, ffi::CStr, mem, sync::OnceLock};
+use std::{cell::Cell, ffi::CStr, mem, ptr, sync::OnceLock};
 
 use block2::{Block, RcBlock};
 use client_core::{Frame, InstanceId};
@@ -18,10 +18,12 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSApplication, NSEvent, NSEventModifierFlags, NSMenu,
-    NSView, NSWindow, NSWindowButton, NSWindowOrderingMode,
+    NSView, NSWindow, NSWindowButton, NSWindowDidChangeOcclusionStateNotification,
+    NSWindowOcclusionState, NSWindowOrderingMode,
 };
 use objc2_foundation::{
-    NSAppleEventDescriptor, NSAppleEventManager, NSDate, NSEdgeInsets, NSLocale, NSString, NSUUID,
+    NSAppleEventDescriptor, NSAppleEventManager, NSDate, NSEdgeInsets, NSLocale, NSNotification,
+    NSNotificationCenter, NSString, NSUUID,
 };
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use objc2_web_kit::{WKFrameInfo, WKNavigationAction, WKWebView, WKWebsiteDataStore};
@@ -316,6 +318,71 @@ pub fn footprint(webview: &PlatformWebview) -> Option<u64> {
         let read = libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, (&raw mut usage).cast());
         (read == 0).then_some(usage.ri_phys_footprint)
     }
+}
+
+/// How short of memory the whole system is: 1 when it has enough, 2 when it warns
+/// and 4 when it is critical. `None` if the system does not say.
+pub fn memory_pressure() -> Option<i32> {
+    let mut level: libc::c_int = 0;
+    let mut size = mem::size_of::<libc::c_int>();
+    // SAFETY: the name ends in a zero, and the system writes no more than `size`
+    // bytes where the first pointer says, which is the `int` that this name holds.
+    // Nothing is written to the system.
+    let read = unsafe {
+        libc::sysctlbyname(
+            c"kern.memorystatus_vm_pressure_level".as_ptr(),
+            (&raw mut level).cast(),
+            &raw mut size,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    (read == 0 && size == mem::size_of::<libc::c_int>()).then_some(level)
+}
+
+/// Tells `seen` whether the person can see any of the window, now and each time
+/// that changes. They cannot while the app is hidden, the window is minimized,
+/// covered by others or in another space, or the screen is locked or asleep. Call
+/// it once, on the main thread, which is also where `seen` runs.
+pub fn watch_sight(window: &tauri::Window, seen: impl Fn(bool) + Send + Sync + 'static) {
+    // A window is for the main thread only.
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+    let Ok(window) = window.ns_window() else {
+        return;
+    };
+    // SAFETY: the window is alive and this is the main thread.
+    let window = unsafe { &*window.cast::<NSWindow>() };
+    seen(is_in_sight(window));
+    let changed = RcBlock::new(move |notification: ptr::NonNull<NSNotification>| {
+        // SAFETY: AppKit passes a valid notification for the call.
+        let window = unsafe { notification.as_ref() }.object();
+        let window = window
+            .as_deref()
+            .and_then(AnyObject::downcast_ref::<NSWindow>);
+        if let Some(window) = window {
+            seen(is_in_sight(window));
+        }
+    });
+    // SAFETY: the block takes what every notification passes and holds nothing that
+    // is tied to a thread. AppKit posts this one on the main thread, and without a
+    // queue the block runs right there. The center copies the block and keeps it,
+    // with the observer that it returns, for as long as the app runs, and the
+    // window lasts as long.
+    unsafe {
+        let _ = NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+            Some(NSWindowDidChangeOcclusionStateNotification),
+            Some(window.as_ref()),
+            None,
+            &changed,
+        );
+    }
+}
+
+fn is_in_sight(window: &NSWindow) -> bool {
+    let state = window.occlusionState();
+    state.contains(NSWindowOcclusionState::Visible)
 }
 
 /// Hides the close, minimize and zoom buttons together with the tabs.

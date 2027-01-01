@@ -1,6 +1,6 @@
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::{Duration, Instant},
 };
 
@@ -60,8 +60,8 @@ pub enum Rest {
     /// Yes. If it is the active one, first this other tab takes its place.
     Free(Option<TabId>),
     Asleep,
-    /// It is the only page that receives the messages of its instance.
-    Needed,
+    /// It is the only tab, so no other one can take its place in front.
+    Alone,
 }
 
 /// Odoo puts the number of unread messages before the title: "(3) Sales".
@@ -273,24 +273,14 @@ impl Tabs {
             return Rest::Asleep;
         }
         if self.active != Some(id) {
-            return if self.has_company(id) {
-                Rest::Free(None)
-            } else {
-                Rest::Needed
-            };
+            return Rest::Free(None);
         }
         // Better one that does not have to load.
         let others = || self.recent().into_iter().filter(|other| *other != id);
         let awake = |other: &TabId| self.get(*other).is_some_and(|tab| !tab.asleep);
-        let Some(next) = others().find(awake).or_else(|| others().next()) else {
-            return Rest::Needed;
-        };
-        let instance = |id: TabId| self.get(id).map(|tab| tab.instance);
-        let mut left = others().filter(|other| *other == next || awake(other));
-        if left.any(|other| instance(other) == instance(id)) {
-            Rest::Free(Some(next))
-        } else {
-            Rest::Needed
+        match others().find(awake).or_else(|| others().next()) {
+            Some(next) => Rest::Free(Some(next)),
+            None => Rest::Alone,
         }
     }
 
@@ -307,9 +297,15 @@ impl Tabs {
         }
     }
 
-    /// Puts a tab to sleep, unless it became needed in the meantime.
-    pub fn sleep(&mut self, id: TabId) -> Option<Tab> {
-        if !self.can_sleep(id) {
+    /// Puts a tab to sleep, unless it came into sight or became needed in the
+    /// meantime. When the person `asked`, only one in sight stays.
+    pub fn sleep(&mut self, id: TabId, asked: bool) -> Option<Tab> {
+        let free = if asked {
+            !self.in_sight().contains(&id)
+        } else {
+            self.can_sleep(id)
+        };
+        if !free {
             return None;
         }
         let tab = self.get_mut(id)?;
@@ -322,11 +318,15 @@ impl Tabs {
         Some(tab.clone())
     }
 
+    /// Whether a tab may go to sleep by itself. A light page stays while it is the
+    /// only one of its instance: the watcher that would receive its messages takes
+    /// a good part of what it frees, and the tab would have to load again.
     fn can_sleep(&self, id: TabId) -> bool {
-        !self.in_sight().contains(&id) && self.has_company(id)
+        let heavy = self.get(id).is_some_and(|tab| tab.heavy.is_some());
+        !self.in_sight().contains(&id) && (heavy || self.has_company(id))
     }
 
-    /// Messages arrive through an open page, so every instance keeps one awake.
+    /// Whether another page of its instance is open.
     fn has_company(&self, id: TabId) -> bool {
         let Some(tab) = self.get(id) else {
             return false;
@@ -361,7 +361,8 @@ impl Tabs {
     }
 
     /// The heavy pages that nobody has looked at for `grace`, the heaviest first.
-    /// They sleep under the rules of the idle ones, only sooner.
+    /// They sleep sooner than the idle ones, and also as the last page of their
+    /// instance.
     pub fn heavy(&self, now: Instant, grace: Duration) -> Vec<TabId> {
         let idle = self.idle(now, grace).into_iter();
         let mut heavy: Vec<&Tab> = idle.filter_map(|id| self.get(id)).collect();
@@ -475,19 +476,37 @@ impl Tabs {
         tabs.into_iter().map(|tab| tab.id).collect()
     }
 
-    /// Unread messages of all the instances together.
-    pub fn unread(&self) -> u32 {
-        let counts = self.unread_by_instance().into_values();
+    /// The instances that have tabs and none awake. Messages arrive through an open
+    /// page, so each of them needs a watcher: a page out of sight that only listens.
+    pub fn watched(&self) -> BTreeSet<InstanceId> {
+        let of = |asleep| {
+            let tabs = self.list.iter().filter(move |tab| tab.asleep == asleep);
+            tabs.map(|tab| tab.instance)
+        };
+        let attended: BTreeSet<InstanceId> = of(false).collect();
+        of(true).filter(|id| !attended.contains(id)).collect()
+    }
+
+    /// Unread messages of all the instances together. `watchers` is as in
+    /// [`Tabs::unread_by_instance`].
+    pub fn unread<'a>(&'a self, watchers: impl IntoIterator<Item = (InstanceId, &'a str)>) -> u32 {
+        let counts = self.unread_by_instance(watchers).into_values();
         counts.fold(0, |sum, count| sum.saturating_add(count))
     }
 
-    /// Unread messages of each instance that has any. All its pages show the same
+    /// Unread messages of each instance that has any, from the titles of its awake
+    /// tabs and of its watcher, which `watchers` gives. All its pages show the same
     /// number, so it counts once.
-    pub fn unread_by_instance(&self) -> BTreeMap<InstanceId, u32> {
+    pub fn unread_by_instance<'a>(
+        &'a self,
+        watchers: impl IntoIterator<Item = (InstanceId, &'a str)>,
+    ) -> BTreeMap<InstanceId, u32> {
+        let awake = self.list.iter().filter(|tab| !tab.asleep);
+        let titles = awake.map(|tab| (tab.instance, tab.title.as_str()));
         let mut counts = BTreeMap::new();
-        for tab in self.list.iter().filter(|tab| !tab.asleep) {
-            let (count, _) = count(&tab.title).unwrap_or_default();
-            let most = counts.entry(tab.instance).or_insert(0);
+        for (instance, title) in titles.chain(watchers) {
+            let (count, _) = count(title).unwrap_or_default();
+            let most = counts.entry(instance).or_insert(0);
             *most = count.max(*most);
         }
         counts.retain(|_, count| *count > 0);
@@ -508,6 +527,8 @@ impl Tabs {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     fn tabs(n: usize) -> (Tabs, Vec<TabId>) {
@@ -534,7 +555,7 @@ mod tests {
         assert!(tabs.session().tabs.iter().all(|t| t.url.as_str() == plain));
         // The open page keeps its address.
         assert_ne!(tabs.get(ids[0]).unwrap().url.as_str(), plain);
-        let asleep = tabs.sleep(ids[0]).unwrap();
+        let asleep = tabs.sleep(ids[0], false).unwrap();
         assert_eq!((asleep.url.as_str(), asleep.developer_mode), (plain, None));
         tabs.close(ids[1]);
         assert_eq!(tabs.take_closed(0).unwrap().url.as_str(), plain);
@@ -621,11 +642,11 @@ mod tests {
         // The active tab belongs to another instance, so one of these must stay.
         assert_eq!(tabs.idle(Instant::now(), LATER), []);
         assert_eq!(tabs.idle(Instant::now() + LATER, LATER), ids);
-        assert!(tabs.sleep(ids[0]).is_some());
-        assert!(tabs.sleep(ids[0]).is_none());
-        assert!(tabs.sleep(ids[1]).is_some());
-        assert!(tabs.sleep(ids[2]).is_none());
-        assert!(tabs.sleep(other).is_none());
+        assert!(tabs.sleep(ids[0], false).is_some());
+        assert!(tabs.sleep(ids[0], false).is_none());
+        assert!(tabs.sleep(ids[1], false).is_some());
+        assert!(tabs.sleep(ids[2], false).is_none());
+        assert!(tabs.sleep(other, false).is_none());
         assert_eq!(tabs.idle(Instant::now() + LATER, LATER), []);
     }
 
@@ -633,7 +654,7 @@ mod tests {
     fn a_tab_that_wakes_gets_a_new_page() {
         let (mut tabs, ids) = tabs(2);
         assert!(!tabs.wake(ids[0]));
-        let before = tabs.sleep(ids[0]).unwrap().page;
+        let before = tabs.sleep(ids[0], false).unwrap().page;
         assert!(tabs.wake(ids[0]));
         assert_ne!(tabs.get(ids[0]).unwrap().page, before);
     }
@@ -707,11 +728,12 @@ mod tests {
         tabs.pair_with_active(ids[1]);
         let later = Instant::now() + Duration::from_secs(3600);
         assert_eq!(tabs.idle(later, Duration::from_secs(900)), [ids[2]]);
-        assert!(tabs.sleep(ids[1]).is_none());
+        assert!(tabs.sleep(ids[1], false).is_none());
         // The person can still send it to sleep, and then it leaves the pair.
         assert_eq!(tabs.rest(ids[1]), Rest::Free(None));
+        assert!(tabs.sleep(ids[1], true).is_none());
         tabs.separate();
-        assert!(tabs.sleep(ids[1]).is_some());
+        assert!(tabs.sleep(ids[1], true).is_some());
     }
 
     #[test]
@@ -755,15 +777,15 @@ mod tests {
         ] {
             tabs.get_mut(id).unwrap().title = title.into();
         }
-        assert_eq!(tabs.unread(), 5);
+        assert_eq!(tabs.unread([]), 5);
         let first = tabs.get(ids[0]).unwrap().instance;
         let second = tabs.get(other).unwrap().instance;
-        let each = |tabs: &Tabs| tabs.unread_by_instance();
+        let each = |tabs: &Tabs| tabs.unread_by_instance([]);
         assert_eq!(each(&tabs), BTreeMap::from([(first, 3), (second, 2)]));
         tabs.get_mut(other).unwrap().title = "(draft) Inbox".into();
-        assert_eq!(tabs.unread(), 3);
+        assert_eq!(tabs.unread([]), 3);
         assert_eq!(each(&tabs), BTreeMap::from([(first, 3)]));
-        assert_eq!(tabs.sleep(ids[0]).unwrap().title, "Sales");
+        assert_eq!(tabs.sleep(ids[0], false).unwrap().title, "Sales");
         assert_eq!(tabs.session().tabs[1].title, "Contacts");
     }
 
@@ -808,7 +830,7 @@ mod tests {
         assert_eq!(tabs.closable(ids[0], true), [ids[1], ids[2], ids[3]]);
         assert_eq!(tabs.closable(ids[3], true), []);
         // The person can still ask for it.
-        assert!(tabs.sleep(ids[0]).is_some());
+        assert!(tabs.sleep(ids[0], true).is_some());
     }
 
     const MINUTE: Duration = Duration::from_secs(60);
@@ -836,17 +858,84 @@ mod tests {
     #[test]
     fn a_heavy_page_that_cannot_sleep_keeps_its_mark() {
         let (mut tabs, ids) = tabs(3);
-        let alone = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
         tabs.pin(ids[0], true);
         tabs.activate(ids[2]);
-        let weights = [(ids[0], 900), (ids[1], 800), (ids[2], 700), (alone, 900)];
+        let weights = [(ids[0], 900), (ids[1], 800), (ids[2], 700)];
         tabs.weigh(&megabytes(&weights), CEILING);
-        // One is pinned, one is in sight and one is the only page of its instance.
+        // One is pinned and one is in sight.
         assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE), [ids[1]]);
         assert!(tabs.list().iter().all(|tab| tab.heavy.is_some()));
         // The mark goes with the page.
-        assert_eq!(tabs.sleep(ids[1]).unwrap().heavy, None);
+        assert_eq!(tabs.sleep(ids[1], false).unwrap().heavy, None);
         assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE), []);
+    }
+
+    #[test]
+    fn a_heavy_page_sleeps_even_as_the_last_one_of_its_instance() {
+        let (mut tabs, ids) = tabs(2);
+        let alone = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
+        let later = Instant::now() + LATER;
+        // In sight it stays, however heavy.
+        tabs.weigh(&megabytes(&[(alone, 900)]), CEILING);
+        assert_eq!(tabs.heavy(later, MINUTE), []);
+        assert!(tabs.sleep(alone, false).is_none());
+        tabs.activate(ids[1]);
+        // Light, it stays as well: a watcher in its place would free little.
+        tabs.weigh(&HashMap::new(), CEILING);
+        assert_eq!(tabs.idle(later, MINUTE), [ids[0]]);
+        assert!(tabs.sleep(alone, false).is_none());
+        tabs.weigh(&megabytes(&[(alone, 900)]), CEILING);
+        assert_eq!(tabs.heavy(later, MINUTE), [alone]);
+        // Not a pinned one, which only the person sends to sleep.
+        tabs.pin(alone, true);
+        assert_eq!(tabs.heavy(later, MINUTE), []);
+        tabs.pin(alone, false);
+        assert!(tabs.sleep(alone, false).is_some());
+        assert!(tabs.get(alone).unwrap().asleep);
+    }
+
+    #[test]
+    fn an_instance_whose_tabs_all_sleep_needs_a_watcher() {
+        let (mut tabs, ids) = tabs(2);
+        let other = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
+        let first = tabs.get(ids[0]).unwrap().instance;
+        let second = tabs.get(other).unwrap().instance;
+        // Each one has a page that receives its messages.
+        assert_eq!(tabs.watched(), BTreeSet::new());
+        tabs.sleep(ids[0], false);
+        assert_eq!(tabs.watched(), BTreeSet::new());
+        tabs.sleep(ids[1], true);
+        assert_eq!(tabs.watched(), BTreeSet::from([first]));
+        tabs.activate(ids[1]);
+        tabs.sleep(other, true);
+        assert_eq!(tabs.watched(), BTreeSet::from([first, second]));
+        tabs.wake(ids[0]);
+        assert_eq!(tabs.watched(), BTreeSet::from([second]));
+        // Without tabs there is nobody to tell.
+        tabs.close(other);
+        assert_eq!(tabs.watched(), BTreeSet::new());
+    }
+
+    #[test]
+    fn the_title_of_a_watcher_counts_as_unread() {
+        let (mut tabs, ids) = tabs(2);
+        let other = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
+        let first = tabs.get(ids[0]).unwrap().instance;
+        let second = tabs.get(other).unwrap().instance;
+        tabs.get_mut(other).unwrap().title = "(2) Inbox".into();
+        tabs.sleep(ids[0], true);
+        tabs.sleep(ids[1], true);
+        let watchers = [(first, "(3) Odoo")];
+        assert_eq!(tabs.unread(watchers), 5);
+        assert_eq!(
+            tabs.unread_by_instance(watchers),
+            BTreeMap::from([(first, 3), (second, 2)])
+        );
+        // A tab that wakes while the watcher is still there says the same number.
+        tabs.wake(ids[0]);
+        tabs.get_mut(ids[0]).unwrap().title = "(3) Sales".into();
+        assert_eq!(tabs.unread(watchers), 5);
+        assert_eq!(tabs.unread([(first, "Odoo"), (second, "(draft) Odoo")]), 5);
     }
 
     #[test]
@@ -865,7 +954,7 @@ mod tests {
         // A page that nobody could weigh is not heavy, and one that is gone even less.
         assert!(tabs.weigh(&HashMap::new(), CEILING));
         assert_eq!(heavy(&tabs), None);
-        assert!(tabs.sleep(ids[0]).is_some());
+        assert!(tabs.sleep(ids[0], false).is_some());
         assert!(!tabs.weigh(&megabytes(&[(ids[0], 1500)]), CEILING));
         assert_eq!(heavy(&tabs), None);
     }
@@ -881,7 +970,7 @@ mod tests {
         assert_eq!((renewed.heavy, renewed.asleep), (None, false));
         assert_eq!(tabs.get(ids[1]), Some(&renewed));
         // A tab without a page has none to replace.
-        assert!(tabs.sleep(ids[0]).is_some());
+        assert!(tabs.sleep(ids[0], false).is_some());
         assert!(tabs.renew(ids[0]).is_none());
     }
 
@@ -927,19 +1016,27 @@ mod tests {
     fn the_active_tab_leaves_its_place_to_rest() {
         let (mut tabs, ids) = tabs(3);
         assert_eq!(tabs.rest(ids[0]), Rest::Free(None));
-        tabs.sleep(ids[1]);
+        tabs.sleep(ids[1], true);
         assert_eq!(tabs.rest(ids[1]), Rest::Asleep);
         // An awake one goes before a more recent one that has to load.
         assert_eq!(tabs.rest(ids[2]), Rest::Free(Some(ids[0])));
-        tabs.sleep(ids[0]);
+        tabs.sleep(ids[0], true);
         assert!(matches!(tabs.rest(ids[2]), Rest::Free(Some(_))));
 
-        // Going to another instance would leave this one without messages.
+        // Also the last page of its instance: a watcher takes its messages. The one
+        // that comes to the front can be of another instance.
         let other = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
-        assert_eq!(tabs.rest(other), Rest::Needed);
-        assert_eq!(tabs.rest(ids[2]), Rest::Needed);
+        assert_eq!(tabs.rest(other), Rest::Free(Some(ids[2])));
+        assert_eq!(tabs.rest(ids[2]), Rest::Free(None));
+        assert!(tabs.sleep(ids[2], true).is_some());
+        // Not while it shows: first the other tab takes its place.
+        assert!(tabs.sleep(other, true).is_none());
+        tabs.activate(ids[2]);
+        assert!(tabs.sleep(other, true).is_some());
+
+        // The only tab has nobody to leave the front to.
         let (alone, ids) = self::tabs(1);
-        assert_eq!(alone.rest(ids[0]), Rest::Needed);
+        assert_eq!(alone.rest(ids[0]), Rest::Alone);
     }
 
     #[test]

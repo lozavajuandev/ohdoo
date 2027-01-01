@@ -12,7 +12,7 @@ use client_core::{
     GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SEEK, SavedTab, Session,
     Tab, TabId, Tabs, Zoom,
     agents::Log,
-    arrange, corner, decide, for_new_tab, give_colors, glide, has_credentials,
+    arrange, corner, decide, for_new_tab, give_colors, glide, has_credentials, is_inside,
     is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
     record::{self, Shown},
     wants_tabs,
@@ -53,12 +53,23 @@ const MARK: &str = include_str!("../../bridge/mark.js");
 const PATIENCE: Duration = Duration::from_secs(5);
 /// What `web.layout` of Odoo leaves in every page it makes.
 const DEVELOPER_MODE: &str = "typeof window.odoo?.debug === 'string' ? odoo.debug : null";
+/// Whether a page is one of Odoo, by the same sign. What a proxy answers while the
+/// server is down is not, and neither is a page that never loaded.
+const OF_ODOO: &str = "typeof window.odoo?.debug === 'string'";
 
 const SLEEP_AFTER: Duration = Duration::from_secs(15 * 60);
 /// A page that takes this many bytes of memory is heavy, and does not wait that long.
 const HEAVY: u64 = 700 * 1024 * 1024;
 /// Long enough to go to another tab and come back without finding it asleep.
 const HEAVY_SLEEP_AFTER: Duration = Duration::from_secs(60);
+/// How large a watcher is, whatever the window measures. Odoo sends no
+/// notification from a page as narrow as a phone.
+const WATCHER: (f64, f64) = (1024.0, 768.0);
+/// Where a watcher listens: the client of Odoo in every version. The root of an
+/// instance can be its website, and no message arrives there.
+const WATCHED: &str = "web";
+/// How long a watcher has to load before anybody asks whether it did.
+const WATCHER_SETTLE: Duration = Duration::from_secs(60);
 /// About one screen refresh.
 const FRAME: Duration = Duration::from_millis(16);
 /// Where the app watches the cursor, hidden tabs leave nothing in sight and
@@ -75,6 +86,9 @@ pub struct Shell {
     state: Mutex<State>,
     pub folder: PathBuf,
     changed: Notify,
+    /// Held by whoever puts the watchers in order: two at once would give an
+    /// instance two of them.
+    watching: Mutex<()>,
 }
 
 /// What the window shows.
@@ -128,8 +142,13 @@ struct State {
     limits: HashMap<TabId, Limits>,
     /// Tabs that have not shown any page yet.
     blank: HashSet<TabId>,
-    /// Which tab each notification came from, the latest last.
-    notices: VecDeque<(i32, TabId, InstanceId)>,
+    /// The instances whose tabs all sleep, each with the page that listens for it.
+    watchers: BTreeMap<InstanceId, Watcher>,
+    /// While the tabs of the last run come back. Until one of each instance wakes,
+    /// they all look as if nobody listened for them.
+    restoring: bool,
+    /// Which tab each notification came from, the latest last. A watcher has none.
+    notices: VecDeque<(i32, Option<TabId>, InstanceId)>,
     badge: u32,
     agents: Agents,
     #[cfg(target_os = "macos")]
@@ -185,6 +204,21 @@ struct Limits {
     shortcut: RateLimiter,
 }
 
+/// A page of Odoo out of sight, which receives the messages of an instance
+/// while none of its tabs has a page to do it.
+struct Watcher {
+    /// What its page says in its title, where Odoo counts the unread messages.
+    title: String,
+    notify: RateLimiter,
+    /// When it got its page.
+    since: Instant,
+}
+
+/// How often a page may show a notification, be it of a tab or a watcher.
+fn notify_limit() -> RateLimiter {
+    RateLimiter::new(5, Duration::from_secs(2))
+}
+
 #[derive(Clone, Copy)]
 pub enum Request {
     Notify,
@@ -229,6 +263,12 @@ impl State {
         let mut favorites = self.favorites.list().iter();
         favorites.any(|one| one.is(tab.instance, &tab.url))
     }
+
+    /// What each watcher says in its title.
+    fn heard(&self) -> impl Iterator<Item = (InstanceId, &str)> {
+        let watchers = self.watchers.iter();
+        watchers.map(|(instance, watcher)| (*instance, watcher.title.as_str()))
+    }
 }
 
 impl Shell {
@@ -242,7 +282,7 @@ impl Shell {
         let finding = active.is_some() && state.finding == active && state.view == View::Page;
         Snapshot {
             instances: state.instances.clone(),
-            unread: state.tabs.unread_by_instance(),
+            unread: state.tabs.unread_by_instance(state.heard()),
             tabs: state.tabs.list().to_vec(),
             active,
             in_sight: state.tabs.in_sight(),
@@ -293,6 +333,12 @@ impl Shell {
         self.lock().badge
     }
 
+    /// The number of the notification that came last.
+    #[cfg(feature = "selftest")]
+    pub fn last_notice(&self) -> Option<i32> {
+        self.lock().notices.back().map(|(id, ..)| *id)
+    }
+
     /// The file of a finished download.
     pub fn downloaded_file(&self, id: u32) -> Option<PathBuf> {
         self.lock().downloads.file(id)
@@ -314,10 +360,26 @@ impl Shell {
         Some((tab.id, instance.clone()))
     }
 
+    /// The instance that a watcher listens for, if the label is of one that we
+    /// opened and still want.
+    pub fn watched_by(&self, label: &str) -> Option<Instance> {
+        let state = self.lock();
+        let mut watched = state.watchers.keys();
+        let id = watched.find(|id| watcher_label(**id) == label)?;
+        state.instances.iter().find(|one| one.id == *id).cloned()
+    }
+
+    /// Whether the watcher of an instance may show one more notification.
+    pub fn lets_watcher_notify(&self, instance: InstanceId) -> bool {
+        let mut state = self.lock();
+        let watcher = state.watchers.get_mut(&instance);
+        watcher.is_some_and(|watcher| watcher.notify.allow(Instant::now()))
+    }
+
     pub fn allows(&self, tab: TabId, request: Request) -> bool {
         let mut state = self.lock();
         let limits = state.limits.entry(tab).or_insert_with(|| Limits {
-            notify: RateLimiter::new(5, Duration::from_secs(2)),
+            notify: notify_limit(),
             open: RateLimiter::new(5, Duration::from_secs(1)),
             focus: RateLimiter::new(20, Duration::from_millis(50)),
             // Holding Ctrl+Tab repeats the key.
@@ -349,6 +411,11 @@ fn tab_label(tab: &Tab) -> String {
     format!("tab-{}-{}-{}", tab.instance, tab.id, tab.page)
 }
 
+pub fn watcher_label(instance: InstanceId) -> String {
+    // Not `tab-…`: those may call more of the app.
+    format!("watch-{instance}")
+}
+
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
     let folder = app.path().app_config_dir()?;
     let mut instances: Vec<Instance> = store::load(&folder.join("instances.json"))?;
@@ -369,6 +436,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
         }),
         folder,
         changed: Notify::new(),
+        watching: Mutex::new(()),
     });
 
     tauri::async_runtime::spawn(forget_orphans(app.clone()));
@@ -478,16 +546,31 @@ pub fn restore(app: &AppHandle, session: Session) -> tauri::Result<()> {
     {
         let mut state = shell.lock();
         let State {
-            tabs, instances, ..
+            tabs,
+            instances,
+            restoring,
+            ..
         } = &mut *state;
         tabs.restore(session, instances);
+        // A link can open a tab in the meantime, and would give a watcher to each
+        // instance that still waits for its turn.
+        *restoring = true;
     }
-    show_active(app)?;
-    let unattended = shell.lock().tabs.unattended();
+    let woken = wake_restored(app);
+    shell.lock().restoring = false;
+    keep_watch(app);
+    woken?;
+    layout(app)
+}
+
+fn wake_restored(app: &AppHandle) -> tauri::Result<()> {
+    wake_in_sight(app)?;
+    layout(app)?;
+    let unattended = app.state::<Shell>().lock().tabs.unattended();
     for tab in unattended {
         wake(app, tab)?;
     }
-    layout(app)
+    Ok(())
 }
 
 /// Writes the session a moment after it changes, not on every change.
@@ -552,6 +635,7 @@ async fn rest_idle_tabs(app: AppHandle) {
         tokio::time::sleep(Duration::from_secs(60)).await;
         rest(&app, SLEEP_AFTER).await;
         rest_heavy(&app, HEAVY, HEAVY_SLEEP_AFTER).await;
+        tend_watchers(&app, HEAVY, WATCHER_SETTLE).await;
     }
 }
 
@@ -579,6 +663,42 @@ pub async fn rest_heavy(app: &AppHandle, ceiling: u64, grace: Duration) {
     rest_tabs(app, heavy).await;
 }
 
+/// Gives another page to the watchers that take `ceiling` bytes or more, and to
+/// the ones that have had `settle` to load and still show no page of Odoo: the
+/// server or the network failed them, and nobody is there to load them again as
+/// with a tab. Nobody looks at them either, so they have nothing to lose.
+pub async fn tend_watchers(app: &AppHandle, ceiling: u64, settle: Duration) {
+    let watched: Vec<(InstanceId, bool)> = {
+        let shell = app.state::<Shell>();
+        let state = shell.lock();
+        let now = Instant::now();
+        let settled = |watcher: &Watcher| now.duration_since(watcher.since) >= settle;
+        let watchers = state.watchers.iter();
+        watchers.map(|(id, one)| (*id, settled(one))).collect()
+    };
+    let mut spent = Vec::new();
+    for (instance, settled) in watched {
+        let lost = match app.get_webview(&watcher_label(instance)) {
+            Some(page) => {
+                let weight = footprint(&page).await;
+                let heavy = weight.is_some_and(|weight| weight >= ceiling);
+                heavy || (settled && !is_of_odoo(&page).await)
+            }
+            // A new one gets its page a moment after its place here.
+            None => settled,
+        };
+        if lost {
+            spent.push(instance);
+        }
+    }
+    // Also when none is: one that could not open before gets another chance.
+    watch(app, &spent);
+}
+
+async fn is_of_odoo(page: &Webview) -> bool {
+    ask(page, OF_ODOO, PATIENCE).await.as_deref() == Some("true")
+}
+
 /// How many bytes the page of each awake tab takes, where the system says it.
 async fn weights(app: &AppHandle) -> HashMap<TabId, u64> {
     let awake: Vec<TabId> = {
@@ -597,10 +717,15 @@ async fn weights(app: &AppHandle) -> HashMap<TabId, u64> {
 }
 
 /// How many bytes the page of a tab takes.
-#[cfg(target_os = "macos")]
 pub async fn weight(app: &AppHandle, id: TabId) -> Option<u64> {
+    footprint(&page_of(app, id)?).await
+}
+
+/// How many bytes a page takes.
+#[cfg(target_os = "macos")]
+async fn footprint(page: &Webview) -> Option<u64> {
     let (sender, receiver) = oneshot::channel();
-    let asked = page_of(app, id)?.with_webview(move |platform| {
+    let asked = page.with_webview(move |platform| {
         let _ = sender.send(crate::macos::footprint(&platform));
     });
     asked.ok()?;
@@ -609,7 +734,7 @@ pub async fn weight(app: &AppHandle, id: TabId) -> Option<u64> {
 
 /// Only macOS says it for now, so elsewhere no page is ever heavy.
 #[cfg(not(target_os = "macos"))]
-pub async fn weight(_app: &AppHandle, _id: TabId) -> Option<u64> {
+async fn footprint(_page: &Webview) -> Option<u64> {
     None
 }
 
@@ -627,23 +752,25 @@ async fn rest_tabs(app: &AppHandle, tabs: Vec<TabId>) {
         };
         let Some(webview) = webview else { continue };
         if !is_busy(&webview, PATIENCE).await {
-            put_to_sleep(app, id, &webview);
+            put_to_sleep(app, id, &webview, false);
         }
     }
 }
 
-fn put_to_sleep(app: &AppHandle, id: TabId, webview: &Webview) {
+/// `asked` says that the person wants it, and not only the app to free memory.
+fn put_to_sleep(app: &AppHandle, id: TabId, webview: &Webview, asked: bool) {
     // Odoo changes the address without loading a page.
     update_tab(app, id, None, webview.url().ok());
     let shell = app.state::<Shell>();
     let mut state = shell.lock();
     // The tab may have got another page while this one answered.
-    if has_page(&state, id, webview) && state.tabs.sleep(id).is_some() {
+    if has_page(&state, id, webview) && state.tabs.sleep(id, asked).is_some() {
         // The marks go with the page.
         state.finding.take_if(|finding| *finding == id);
         drop(state);
         let _ = webview.close();
         changed(app);
+        keep_watch(app);
     }
 }
 
@@ -693,13 +820,13 @@ pub async fn sleep(app: &AppHandle, id: TabId) -> tauri::Result<()> {
         separate(app)?;
     }
     if let Some(webview) = page_of(app, id) {
-        put_to_sleep(app, id, &webview);
+        put_to_sleep(app, id, &webview, true);
     }
     Ok(())
 }
 
 /// Leaves one tab in front and the rest asleep, except the pinned ones, those
-/// that would lose something and those that receive messages.
+/// that would lose something and the last light page of each instance.
 pub async fn sleep_others(app: &AppHandle, id: TabId) -> tauri::Result<()> {
     activate_tab(app, id)?;
     rest(app, Duration::ZERO).await;
@@ -798,6 +925,7 @@ pub async fn stop_finding(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// Lets the pages of one instance, in their own tabs, call the bridge commands.
+/// Its watcher only listens, so it may say that a message arrived and nothing else.
 fn grant_bridge(app: &AppHandle, instance: &Instance) -> tauri::Result<()> {
     let capability = CapabilityBuilder::new(format!("bridge-{}", instance.id))
         .local(false)
@@ -809,7 +937,13 @@ fn grant_bridge(app: &AppHandle, instance: &Instance) -> tauri::Result<()> {
         .permission("allow-bridge-print");
     #[cfg(not(target_os = "macos"))]
     let capability = capability.permission("allow-shortcut");
-    app.add_capability(capability)
+    app.add_capability(capability)?;
+    let watcher = CapabilityBuilder::new(format!("watch-{}", instance.id))
+        .local(false)
+        .remote(format!("{}*", instance.address))
+        .webview(watcher_label(instance.id))
+        .permission("allow-bridge-notify");
+    app.add_capability(watcher)
 }
 
 pub fn add_instance(app: &AppHandle, instance: Instance) -> tauri::Result<()> {
@@ -901,14 +1035,16 @@ pub async fn remove_instance(app: &AppHandle, id: InstanceId) -> tauri::Result<(
             .collect()
     };
     // The profile can stay on disk until the next start, so sign out first. Here
-    // that takes an open page of the instance; macOS does it further down.
+    // that takes an open page of the instance, which can be its watcher; macOS does
+    // it further down.
     #[cfg(windows)]
     {
         let label = {
             let state = shell.lock();
             let mut tabs = state.tabs.list().iter();
-            tabs.find(|tab| tab.instance == id && !tab.asleep)
-                .map(tab_label)
+            let awake = tabs.find(|tab| tab.instance == id && !tab.asleep);
+            let watcher = || state.watchers.contains_key(&id).then(|| watcher_label(id));
+            awake.map(tab_label).or_else(watcher)
         };
         if let Some(webview) = label.and_then(|label| app.get_webview(&label)) {
             webview.clear_all_browsing_data()?;
@@ -1013,6 +1149,7 @@ pub fn open_tab(app: &AppHandle, instance: InstanceId, url: Url) -> tauri::Resul
         return Err(error);
     }
     layout(app)?;
+    keep_watch(app);
     Ok(Some(tab.id))
 }
 
@@ -1077,13 +1214,134 @@ fn add_page(app: &AppHandle, instance: &Instance, tab: &Tab) -> tauri::Result<()
     webview.set_zoom(instance.zoom.factor())
 }
 
-/// Loads the tabs in sight that were asleep and puts everything in place.
+/// Loads the tabs in sight that were asleep and puts everything in place. Tabs
+/// wake and close through here, so the watchers follow.
 fn show_active(app: &AppHandle) -> tauri::Result<()> {
+    wake_in_sight(app)?;
+    layout(app)?;
+    keep_watch(app);
+    Ok(())
+}
+
+fn wake_in_sight(app: &AppHandle) -> tauri::Result<()> {
     let in_sight = app.state::<Shell>().lock().tabs.in_sight();
     for tab in in_sight {
         wake(app, tab)?;
     }
-    layout(app)
+    Ok(())
+}
+
+/// Gives a watcher to each instance whose tabs all sleep and takes it from the
+/// others, so that their messages keep arriving. Call it whenever that may have
+/// changed, but not on the main thread: it may load a page.
+pub fn keep_watch(app: &AppHandle) {
+    watch(app, &[]);
+}
+
+/// Like `keep_watch`. The `spent` ones get another page whatever they have.
+fn watch(app: &AppHandle, spent: &[InstanceId]) {
+    let shell = app.state::<Shell>();
+    let _turn = shell
+        .watching
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let (gone, new) = {
+        let mut state = shell.lock();
+        if state.restoring {
+            return;
+        }
+        let wanted = state.tabs.watched();
+        let watched = state.watchers.keys().copied();
+        let gone: Vec<InstanceId> = watched
+            .filter(|id| !wanted.contains(id) || spent.contains(id))
+            .collect();
+        state.watchers.retain(|id, _| !gone.contains(id));
+        let instances = state.instances.iter();
+        let new: Vec<Instance> = instances
+            .filter(|one| wanted.contains(&one.id) && !state.watchers.contains_key(&one.id))
+            .cloned()
+            .collect();
+        for instance in &new {
+            let watcher = Watcher {
+                title: String::new(),
+                notify: notify_limit(),
+                since: Instant::now(),
+            };
+            state.watchers.insert(instance.id, watcher);
+        }
+        (gone, new)
+    };
+    for id in &gone {
+        if let Some(page) = app.get_webview(&watcher_label(*id)) {
+            let _ = page.close();
+        }
+    }
+    for instance in &new {
+        // The next time asks for it again.
+        if add_watcher(app, instance).is_err() {
+            shell.lock().watchers.remove(&instance.id);
+        }
+    }
+    // What a watcher counted goes with it.
+    if !gone.is_empty() {
+        changed(app);
+    }
+}
+
+fn add_watcher(app: &AppHandle, instance: &Instance) -> tauri::Result<()> {
+    let (width, height) = WATCHER;
+    let webview = window(app)?.add_child(
+        watcher_webview(app, instance)?,
+        // Next to the window, like the tabs that wait in the background. Nothing
+        // moves it from there.
+        LogicalPosition::new(-width, 0.0),
+        LogicalSize::new(width, height),
+    )?;
+    #[cfg(target_os = "macos")]
+    webview.with_webview(|platform| crate::macos::send_to_back(&platform))?;
+    let _ = &webview;
+    Ok(())
+}
+
+/// The client of Odoo of an instance, with its session and the bridge that turns
+/// the notifications of Odoo into ours. It is a page of Odoo, so as hostile as a tab,
+/// and nobody sees it: it stays in its instance, opens nothing, saves nothing and
+/// gets no permission.
+fn watcher_webview(
+    app: &AppHandle,
+    instance: &Instance,
+) -> tauri::Result<WebviewBuilder<tauri::Wry>> {
+    let id = instance.id;
+    let origin = instance.address.origin().ascii_serialization();
+    let client = instance.address.join(WATCHED);
+    let home = WebviewUrl::External(client.unwrap_or_else(|_| instance.address.clone()));
+    let builder = WebviewBuilder::new(watcher_label(id), home)
+        .initialization_script(BRIDGE.replace("__INSTANCE_ORIGIN__", &origin))
+        .focused(false);
+    let builder = with_profile(app, builder, instance)?;
+    // The address of an instance never changes.
+    let owner = instance.clone();
+    Ok(builder
+        .on_navigation(move |url| is_inside(&owner, url))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_download(|_, _| false)
+        .on_document_title_changed(move |webview, title| {
+            let shell = webview.state::<Shell>();
+            let known = shell
+                .lock()
+                .watchers
+                .get_mut(&id)
+                .map(|one| one.title = title);
+            if known.is_some() {
+                changed(webview.app_handle());
+            }
+        })
+        .on_permission_request(|_, kind| match kind {
+            // The sound of a message. Only WebView2 asks; elsewhere it is a setting
+            // of the engine, which is on.
+            PermissionKind::Autoplay => PermissionResponse::Allow,
+            _ => PermissionResponse::Deny,
+        }))
 }
 
 fn tab_webview(
@@ -1516,6 +1774,7 @@ pub async fn renew(app: &AppHandle, id: TabId) -> tauri::Result<()> {
             tab.asleep = true;
         }
         changed(app);
+        keep_watch(app);
         return Err(error);
     }
     layout(app)
@@ -1768,8 +2027,9 @@ fn open_page(app: &AppHandle, page: &Url) -> tauri::Result<bool> {
     Ok(true)
 }
 
-/// Remembers who sent a notification and returns a number for it.
-pub fn note(app: &AppHandle, tab: TabId, instance: InstanceId) -> i32 {
+/// Remembers who sent a notification and returns a number for it. A watcher has
+/// no tab.
+pub fn note(app: &AppHandle, tab: Option<TabId>, instance: InstanceId) -> i32 {
     let shell = app.state::<Shell>();
     let mut state = shell.lock();
     let id = state
@@ -1784,7 +2044,7 @@ pub fn note(app: &AppHandle, tab: TabId, instance: InstanceId) -> i32 {
 }
 
 /// Goes to the tab a notification came from, or to another one of its instance
-/// if it was closed.
+/// if it was closed or a watcher sent it.
 pub fn answer_notification(app: &AppHandle, notification: i32) -> tauri::Result<()> {
     come_forward(app)?;
     let target = {
@@ -1794,7 +2054,7 @@ pub fn answer_notification(app: &AppHandle, notification: i32) -> tauri::Result<
         let notice = notices.rev().find(|(id, ..)| *id == notification);
         notice.and_then(|(_, tab, instance)| {
             let tabs = state.tabs.list();
-            let same = tabs.iter().find(|one| one.id == *tab);
+            let same = tabs.iter().find(|one| Some(one.id) == *tab);
             let other = || tabs.iter().find(|one| one.instance == *instance);
             same.or_else(other).map(|tab| tab.id)
         })
@@ -2106,7 +2366,7 @@ fn changed(app: &AppHandle) {
     shell.changed.notify_one();
     let unread = {
         let mut state = shell.lock();
-        let unread = state.tabs.unread();
+        let unread = state.tabs.unread(state.heard());
         (std::mem::replace(&mut state.badge, unread) != unread).then_some(unread)
     };
     // Windows has no number for the icon, and there this does nothing.

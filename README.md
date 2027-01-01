@@ -45,10 +45,14 @@ builds for Windows and Linux, but nobody has used it there day to day.
   unsaved changes, a half-written message, a call or a point of sale stay awake,
   and so does one tab per account to receive messages.
 - Does not wait that long, on macOS, for a page that takes 700 MB of memory or more:
-  it goes to sleep after one minute out of sight. While such a page stays awake, its
-  tab shows a red arrow that says how much it takes. A click on the arrow loads the
-  page again, which frees what it had piled up. A page with unsaved work only
-  reloads, so that it can save; then a second click frees it.
+  it goes to sleep after one minute out of sight, also when it is the last tab of
+  its account. While such a page stays awake, its tab shows a red arrow that says
+  how much it takes. A click on the arrow loads the page again, which frees what it
+  had piled up. A page with unsaved work only reloads, so that it can save; then a
+  second click frees it.
+- Keeps receiving the messages of an account whose tabs all sleep, because the last
+  one was heavy or you put it to sleep yourself: a page of Odoo that you never see
+  listens in their place, and goes away when one of the tabs wakes.
 - Lists the files you save and shows them in their folder.
 - Turns Odoo's chat notifications into system notifications. A click on one goes
   to its tab, the icon shows how many messages are unread, and the list of accounts
@@ -102,6 +106,9 @@ company that runs the model, so think about which accounts you share.
   reach the app through the page): show a notification, open an address, print and
   say that the person is on that page. Each one is limited, checked against the tab that calls it, and
   available only to the address of that instance.
+- The page that listens for an account whose tabs all sleep can call only the first
+  of those commands, with the same limit. It cannot leave its instance, open a tab or
+  a window, save a file, nor use the camera, the microphone or the location.
 - When you ask for the fields of a record, the app reads them with your session from a
   page of its own, which has no code of Odoo and no permission in the app. The app has
   no way to write in Odoo, and it leaves out fields that look like a password or a

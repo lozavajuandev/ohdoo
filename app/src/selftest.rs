@@ -58,25 +58,10 @@ pub fn start(app: AppHandle) {
             report.add("the run finished", Err(error));
         }
         for instance in own_instances(&app) {
-            report.add("removing an instance deletes its profile", {
-                tauri::async_runtime::block_on(async {
-                    shell::remove_instance(&app, instance).await.map_err(text)?;
-                    let left = shell::profiles(&app).await.unwrap_or_default();
-                    if !left.contains(&instance) {
-                        return Ok(());
-                    }
-                    // Still in use: the next start deletes it. It must be empty.
-                    #[cfg(target_os = "macos")]
-                    return same(
-                        crate::macos::sites_with_data(&app, instance)
-                            .await
-                            .map_err(text)?,
-                        0,
-                    );
-                    #[cfg(not(target_os = "macos"))]
-                    Err("the profile is still there".into())
-                })
-            });
+            report.add(
+                "removing an instance deletes its profile",
+                removing(&app, instance),
+            );
         }
         let _ = std::fs::remove_dir_all(downloads());
         println!(
@@ -85,6 +70,27 @@ pub fn start(app: AppHandle) {
         );
         std::process::exit(i32::from(report.failed > 0));
     });
+}
+
+/// Removes an instance and looks for what it kept on disk.
+fn removing(app: &AppHandle, instance: InstanceId) -> Outcome {
+    tauri::async_runtime::block_on(async {
+        shell::remove_instance(app, instance).await.map_err(text)?;
+        let left = shell::profiles(app).await.unwrap_or_default();
+        if !left.contains(&instance) {
+            return Ok(());
+        }
+        // Still in use: the next start deletes it. It must be empty.
+        #[cfg(target_os = "macos")]
+        return same(
+            crate::macos::sites_with_data(app, instance)
+                .await
+                .map_err(text)?,
+            0,
+        );
+        #[cfg(not(target_os = "macos"))]
+        Err("the profile is still there".into())
+    })
 }
 
 const PREFIX: &str = "selftest ";
@@ -278,19 +284,7 @@ impl Page {
     /// The keyboard checks mean nothing unless the app is in front.
     #[cfg(target_os = "macos")]
     pub fn press(&self, keys: &'static [crate::macos::Key]) -> Outcome {
-        wait("the app to be in front", || {
-            let (sender, receiver) = mpsc::channel();
-            let check = move || {
-                let front = crate::macos::is_in_front();
-                if !front {
-                    crate::macos::come_to_front();
-                }
-                let _ = sender.send(front);
-            };
-            self.app.run_on_main_thread(check).ok()?;
-            receiver.recv_timeout(PATIENCE).ok()?.then_some(())
-        })
-        .map_err(|_| NOT_IN_FRONT)?;
+        to_the_front(&self.app)?;
         for key in keys {
             self.app
                 .run_on_main_thread(move || crate::macos::press(key))
@@ -458,26 +452,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     });
 
     report.add("a page cannot call the commands of the interface", {
-        a3.run(
-            "const calls = [
-                ['ui_state', {}],
-                ['ui_add_instance', { name: 'x', address: 'x.test' }],
-                ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '', agents: true } }],
-                ['ui_copy_for_agent', { how: 'command' }],
-                ['ui_find_in_page', { text: 'x', step: 0 }],
-                ['ui_renew_tab', { tab: 1 }],
-                ['ui_read_record', { instance: 'x', record: { of: { model: 'res.users' }, id: 1 }, with: null }],
-                ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
-                ['plugin:opener|open_url', { url: 'https://x.test' }],
-                ['plugin:notification|notify', { options: { title: 'x' } }],
-             ];
-             const allowed = [];
-             for (const [command, args] of calls) {
-                 await __TAURI_INTERNALS__.invoke(command, args).then(() => allowed.push(command), () => {});
-             }
-             return allowed.join()",
-        )
-        .and_then(|allowed| same(allowed, "".into()))
+        allowed(&a3, OF_THE_INTERFACE).and_then(|allowed| same(allowed, "".into()))
     });
 
     report.add("a page notification becomes a system one", {
@@ -628,6 +603,56 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         a3.activate()?;
         shell::close_tabs(app, &[heavy.tab, light.tab]).map_err(text)?;
     }
+    // A third account with one tab, which sleeps and wakes.
+    let third = instance(app, "three", &home)?;
+    let lone = Page::open(app, third, &format!("{home}/login?user=carol"))?.tab;
+    #[cfg(target_os = "macos")]
+    report.add(
+        "a heavy page sleeps even as the last one of its instance, and a watcher takes its place",
+        resting_alone(app, lone, third, &a3),
+    );
+    a3.activate()?;
+    report.add(
+        "the last tab of an instance sleeps if the person asks, and a watcher takes its place",
+        resting_when_asked(app, lone, third, &a3),
+    );
+    report.add(
+        "the title of a watcher counts as unread for its instance",
+        counting_for_the_watcher(app, lone, third),
+    );
+    report.add(
+        "a watcher cannot call the commands of a tab nor of the interface",
+        watcher(app, third, lone).and_then(|watcher| {
+            let calls = format!("{OF_THE_INTERFACE}{OF_A_TAB}");
+            allowed(&watcher, &calls).and_then(|allowed| same(allowed, "".into()))
+        }),
+    );
+    report.add(
+        "a watcher stays in its instance and opens nothing",
+        confining_the_watcher(app, lone, third, (&home, &outside), &external),
+    );
+    #[cfg(target_os = "macos")]
+    report.add(
+        "a watcher that gets heavy gets another page",
+        renewing_the_watcher(app, lone, third),
+    );
+    report.add(
+        "a watcher that shows no page of Odoo gets another one",
+        reviving_the_watcher(app, lone, third),
+    );
+    report.add(
+        "a notification of a watcher is of its instance, and it cannot flood",
+        hearing_the_watcher(app, lone, third, &notified),
+    );
+    report.add(
+        "a click on the notification of a watcher wakes a tab of its instance, and the watcher goes",
+        answering_the_watcher(app, lone, third),
+    );
+    a3.activate()?;
+    report.add(
+        "removing an instance removes its watcher",
+        removing_the_watched(app, lone, third),
+    );
     #[cfg(target_os = "macos")]
     report.add("closing the window keeps the app and its pages", {
         closing_the_window(app, &a3)
@@ -646,6 +671,38 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
         tab_options(app, first, &home)
     });
     Ok(())
+}
+
+/// What only our interface may call, and what the plugins offer to whoever is
+/// allowed.
+const OF_THE_INTERFACE: &str = "
+    ['ui_state', {}],
+    ['ui_add_instance', { name: 'x', address: 'x.test' }],
+    ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '', agents: true } }],
+    ['ui_copy_for_agent', { how: 'command' }],
+    ['ui_find_in_page', { text: 'x', step: 0 }],
+    ['ui_renew_tab', { tab: 1 }],
+    ['ui_read_record', { instance: 'x', record: { of: { model: 'res.users' }, id: 1 }, with: null }],
+    ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
+    ['plugin:opener|open_url', { url: 'https://x.test' }],
+    ['plugin:notification|notify', { options: { title: 'x' } }],";
+
+/// What the page of a tab may call besides a notification.
+const OF_A_TAB: &str = "
+    ['bridge_open', { url: location.origin + '/opened' }],
+    ['bridge_focus', {}],
+    ['bridge_print', {}],
+    ['shortcut', { action: 'new-tab' }],";
+
+/// Calls each command from a page and says which ones went through.
+fn allowed(page: &Page, calls: &str) -> Outcome<Value> {
+    page.run(&format!(
+        "const allowed = [];
+         for (const [command, args] of [{calls}]) {{
+             await __TAURI_INTERNALS__.invoke(command, args).then(() => allowed.push(command), () => {{}});
+         }}
+         return allowed.join()"
+    ))
 }
 
 fn developer_mode(app: &AppHandle, instance: InstanceId, home: &str, other: &Page) -> Outcome {
@@ -1600,6 +1657,17 @@ fn weight(app: &AppHandle, tab: TabId) -> Outcome<u64> {
     weight.ok_or_else(|| "nobody says how much the page takes".into())
 }
 
+/// How many bytes a page that is not of a tab takes.
+#[cfg(target_os = "macos")]
+fn footprint(webview: &Webview) -> Option<u64> {
+    let (sender, receiver) = mpsc::channel();
+    let weigh = move |platform| {
+        let _ = sender.send(crate::macos::footprint(&platform));
+    };
+    webview.with_webview(weigh).ok()?;
+    receiver.recv_timeout(PATIENCE).ok().flatten()
+}
+
 /// Makes a page heavy and returns what it weighs then.
 #[cfg(target_os = "macos")]
 fn load(app: &AppHandle, page: &Page) -> Outcome<u64> {
@@ -1687,6 +1755,236 @@ fn renewing(app: &AppHandle, tab: TabId) -> Outcome {
     })
 }
 
+/// Brings the app to the front and waits until it is there. Behind another app
+/// it gets no keys, and its pages do not draw.
+#[cfg(target_os = "macos")]
+fn to_the_front(app: &AppHandle) -> Outcome {
+    wait("the app to be in front", || {
+        let (sender, receiver) = mpsc::channel();
+        let check = move || {
+            let front = crate::macos::is_in_front();
+            if !front {
+                crate::macos::come_to_front();
+            }
+            let _ = sender.send(front);
+        };
+        app.run_on_main_thread(check).ok()?;
+        receiver.recv_timeout(PATIENCE).ok()?.then_some(())
+    })
+    .map_err(|_| NOT_IN_FRONT.into())
+}
+
+/// The page of a tab that has just come to the front, once it loads.
+fn in_front(app: &AppHandle, tab: TabId) -> Outcome<Page> {
+    shell::activate_tab(app, tab).map_err(text)?;
+    let webview = shell::active_webview(app).ok_or("the tab has no page")?;
+    let app = app.clone();
+    let page = Page { app, tab, webview };
+    page.ready()?;
+    Ok(page)
+}
+
+/// The page that listens for an instance whose tabs all sleep, once it loads.
+/// `tab` is any tab: a watcher has none.
+fn watcher(app: &AppHandle, instance: InstanceId, tab: TabId) -> Outcome<Page> {
+    let label = shell::watcher_label(instance);
+    let webview = wait("the watcher", || app.get_webview(&label))?;
+    let app = app.clone();
+    let page = Page { app, tab, webview };
+    page.ready()?;
+    Ok(page)
+}
+
+fn has_watcher(app: &AppHandle, instance: InstanceId) -> bool {
+    app.get_webview(&shell::watcher_label(instance)).is_some()
+}
+
+/// A tab that is the only one of its instance is asleep, and a page that nobody
+/// sees listens in its place: the client of the instance, with its session.
+fn watched(app: &AppHandle, tab: TabId, instance: InstanceId, front: &Page) -> Outcome {
+    same(awake(app).contains(&tab), false)?;
+    let watcher = watcher(app, instance, tab)?;
+    same(watcher.js("location.pathname")?, "/web".into())?;
+    let user = watcher.run("return (await fetch('/whoami')).text()")?;
+    same(user, "user=carol".into())?;
+    // Putting everything in place leaves it where it was.
+    front.activate()?;
+    let area = area_of(&watcher.webview)?;
+    if area.x + area.width > 0.0 {
+        return Err(format!("the watcher is in sight, at {area:?}"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn resting_alone(app: &AppHandle, tab: TabId, instance: InstanceId, front: &Page) -> Outcome {
+    let page = in_front(app, tab)?;
+    load(app, &page)?;
+    // In sight it stays, and so does a light one: see `sleeping`.
+    rest_heavy_now(app);
+    same(awake(app).contains(&tab), true)?;
+    same(has_watcher(app, instance), false)?;
+    front.activate()?;
+    rest_heavy_now(app);
+    watched(app, tab, instance, front)?;
+    // The tab wakes, and nobody else has to listen.
+    in_front(app, tab)?;
+    wait("the watcher to go", || {
+        (!has_watcher(app, instance)).then_some(())
+    })
+}
+
+fn resting_when_asked(app: &AppHandle, tab: TabId, instance: InstanceId, front: &Page) -> Outcome {
+    use crate::tab_menu::{Entry, run};
+    same(awake(app).contains(&tab), true)?;
+    same(has_watcher(app, instance), false)?;
+    tauri::async_runtime::block_on(run(app, Entry::Sleep, tab)).map_err(text)?;
+    watched(app, tab, instance, front)
+}
+
+fn counting_for_the_watcher(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    let shell = app.state::<Shell>();
+    watcher(app, instance, tab)?.js("document.title = '(4) Inbox'; 0")?;
+    wait("the number on the icon", || {
+        (shell.badge() == 4).then_some(())
+    })?;
+    let unread = shell.snapshot().unread;
+    same(unread.into_iter().collect::<Vec<_>>(), vec![(instance, 4)])
+}
+
+/// Nobody looks at a watcher, so it has nothing to lose with another page.
+#[cfg(target_os = "macos")]
+fn renewing_the_watcher(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    let shell = app.state::<Shell>();
+    // Only what it weighs counts here.
+    let tend = || tend(app, CEILING, Duration::MAX);
+    let old = watcher(app, instance, tab)?;
+    old.js("window.__old = true; 0")?;
+    tend();
+    same(
+        watcher(app, instance, tab)?.js("window.__old")?,
+        true.into(),
+    )?;
+    old.js(BALLAST)?;
+    wait("another page for the watcher", || {
+        tend();
+        let new = watcher(app, instance, tab).ok()?;
+        (new.js("window.__old") == Ok(Value::Null)).then_some(())
+    })?;
+    // What the old page counted went with it.
+    wait("the number to go away", || {
+        (shell.badge() == 0).then_some(())
+    })
+}
+
+/// Looks after the watchers as the app does every minute: one of `ceiling` bytes
+/// or more gets another page, and so does one that has had `settle` to load and
+/// shows no page of Odoo.
+fn tend(app: &AppHandle, ceiling: u64, settle: Duration) {
+    tauri::async_runtime::block_on(shell::tend_watchers(app, ceiling, settle));
+}
+
+/// The server or the network can fail a watcher, and nobody is there to load it
+/// again as with a tab.
+fn reviving_the_watcher(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    let tend = || tend(app, u64::MAX, Duration::ZERO);
+    let old = watcher(app, instance, tab)?;
+    old.js("window.__old = true; 0")?;
+    // A page of Odoo stays, however long it has been there.
+    tend();
+    same(
+        watcher(app, instance, tab)?.js("window.__old")?,
+        true.into(),
+    )?;
+    // What a proxy answers while the server is down.
+    old.js("location.replace('/down'); 0")?;
+    wait("the answer of the proxy", || {
+        (old.js("location.pathname") == Ok("/down".into())).then_some(())
+    })?;
+    tend();
+    wait("another page for the watcher", || {
+        let new = watcher(app, instance, tab).ok()?;
+        (new.js("location.pathname") == Ok("/web".into())).then_some(())
+    })
+}
+
+/// Nobody sees a watcher: it goes nowhere else and opens nothing, here or in the
+/// browser.
+fn confining_the_watcher(
+    app: &AppHandle,
+    tab: TabId,
+    instance: InstanceId,
+    (home, outside): (&str, &str),
+    external: &Events,
+) -> Outcome {
+    let shell = app.state::<Shell>();
+    let watcher = watcher(app, instance, tab)?;
+    let tabs = shell.snapshot().tabs.len();
+    watcher.js(&format!(
+        "window.__old = true;
+         try {{ window.open('/opened'); window.open('{outside}/opened'); }} catch {{}}
+         location.href = '{outside}/left'; 0"
+    ))?;
+    thread::sleep(Duration::from_millis(700));
+    same(
+        watcher.js("window.__old === true && location.origin")?,
+        home.into(),
+    )?;
+    same(shell.snapshot().tabs.len(), tabs)?;
+    let opened = ["/opened", "/left"].map(|path| external.find("", path));
+    same(opened, [None, None])
+}
+
+fn hearing_the_watcher(
+    app: &AppHandle,
+    tab: TabId,
+    instance: InstanceId,
+    notified: &Events,
+) -> Outcome {
+    let watcher = watcher(app, instance, tab)?;
+    watcher.js("new Notification('New message', { body: 'for carol' }); 0")?;
+    let heard = wait("the notification", || notified.find("body", "for carol"))?;
+    let of = serde_json::to_value(instance).map_err(text)?;
+    same((&heard["tab"], &heard["instance"]), (&Value::Null, &of))?;
+    watcher
+        .js("for (let i = 0; i < 50; i++) new Notification('x', { body: 'more for carol' }); 0")?;
+    thread::sleep(Duration::from_millis(700));
+    let all = notified.all();
+    let shown = all.iter().filter(|n| n["body"] == "more for carol");
+    match shown.count() {
+        1..=6 => Ok(()),
+        shown => Err(format!("{shown} were shown")),
+    }
+}
+
+fn answering_the_watcher(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    let shell = app.state::<Shell>();
+    watcher(app, instance, tab)?.js("document.title = '(2) Inbox'; 0")?;
+    wait("the number on the icon", || {
+        (shell.badge() == 2).then_some(())
+    })?;
+    let sent = shell.last_notice().ok_or("no notification")?;
+    shell::answer_notification(app, sent).map_err(text)?;
+    same(shell.snapshot().active, Some(tab))?;
+    same(awake(app).contains(&tab), true)?;
+    wait("the watcher to go", || {
+        (!has_watcher(app, instance)).then_some(())
+    })?;
+    // And what it counted with it: the tab says its own number now.
+    wait("the number to go away", || {
+        (shell.badge() == 0).then_some(())
+    })?;
+    in_front(app, tab).map(|_| ())
+}
+
+fn removing_the_watched(app: &AppHandle, tab: TabId, instance: InstanceId) -> Outcome {
+    use crate::tab_menu::{Entry, run};
+    tauri::async_runtime::block_on(run(app, Entry::Sleep, tab)).map_err(text)?;
+    watcher(app, instance, tab)?;
+    removing(app, instance)?;
+    same(has_watcher(app, instance), false)
+}
+
 fn restoring(app: &AppHandle) -> Outcome {
     let shell = app.state::<Shell>();
     let saved = shell.session();
@@ -1703,19 +2001,23 @@ fn restoring(app: &AppHandle) -> Outcome {
     Page { app, tab, webview }.ready()
 }
 
+/// Whether the app is hidden, as after Cmd+H.
+#[cfg(target_os = "macos")]
+fn hidden(app: &AppHandle) -> Option<bool> {
+    let (sender, receiver) = mpsc::channel();
+    let check = move || {
+        let _ = sender.send(crate::macos::is_hidden());
+    };
+    app.run_on_main_thread(check).ok()?;
+    receiver.recv_timeout(PATIENCE).ok()
+}
+
 /// Without this the close button ends the app, and its messages stop arriving.
 #[cfg(target_os = "macos")]
 fn closing_the_window(app: &AppHandle, page: &Page) -> Outcome {
     let shell = app.state::<Shell>();
     let window = app.get_window(shell::WINDOW).ok_or("no window")?;
-    let hidden = || {
-        let (sender, receiver) = mpsc::channel();
-        let check = move || {
-            let _ = sender.send(crate::macos::is_hidden());
-        };
-        app.run_on_main_thread(check).ok()?;
-        receiver.recv_timeout(PATIENCE).ok()
-    };
+    let hidden = || hidden(app);
     let before = shell.session();
     page.js("window.__kept = 'kept'; 0")?;
     for _ in 0..3 {
@@ -1845,7 +2147,7 @@ fn tab_options(app: &AppHandle, instance: InstanceId, home: &str) -> Outcome {
     choose(Entry::Sleep, last.tab)?;
     same(shell.snapshot().active, Some(pinned.tab))?;
     same(awake(app), vec![pinned.tab])?;
-    // Nobody else would receive the messages. Not even asking.
+    // Putting the others to sleep spares the pinned one.
     choose(Entry::SleepOthers, last.tab)?;
     same(awake(app).contains(&pinned.tab), true)?;
 
@@ -1888,7 +2190,7 @@ fn notification_click(app: &AppHandle, page: &Page, other: &Page) -> Outcome {
         .iter()
         .find(|tab| tab.id == page.tab)
         .map(|tab| tab.instance);
-    let sent = shell::note(app, page.tab, instance.ok_or("no tab")?);
+    let sent = shell::note(app, Some(page.tab), instance.ok_or("no tab")?);
     other.activate()?;
     shell::answer_notification(app, sent).map_err(text)?;
     same(shell.snapshot().active, Some(page.tab))?;

@@ -9,8 +9,8 @@ use std::{
 
 use client_core::{
     AddressError, Area, Changes, Cover, Decision, DeveloperMode, EDGE, Favorite, Favorites, Frame,
-    GLIDE, Instance, InstanceId, Kind, Preferences, RateLimiter, Rest, SEEK, SavedTab, Session,
-    Tab, TabId, Tabs, Zoom,
+    GLIDE, Instance, InstanceId, Keeps, Kind, Preferences, RateLimiter, Rest, SEEK, SavedTab,
+    Session, Tab, TabId, Tabs, Zoom,
     agents::Log,
     arrange, corner, decide, for_new_tab, give_colors, glide, has_credentials, is_inside,
     is_openable_externally, is_web_link, linked_page, move_instance, plain_title,
@@ -62,6 +62,17 @@ const SLEEP_AFTER: Duration = Duration::from_secs(15 * 60);
 const HEAVY: u64 = 700 * 1024 * 1024;
 /// Long enough to go to another tab and come back without finding it asleep.
 const HEAVY_SLEEP_AFTER: Duration = Duration::from_secs(60);
+/// How many bytes all the pages may take together: with the rest of the app that
+/// is about one gigabyte.
+const BUDGET: u64 = 700 * 1024 * 1024;
+/// When they take more, the tabs that nobody has looked at for this long go.
+const BUDGET_GRACE: Duration = Duration::from_secs(5 * 60);
+/// About what a watcher takes: from 90 to 160 MB with Odoo 19. The last page of
+/// an instance gives back that much less, because a watcher listens in its place.
+const WATCHER_TAKES: u64 = 150 * 1024 * 1024;
+/// Once nobody has seen the window for this long, nobody is looking at the tabs in
+/// sight either, and they can go like the others to free memory.
+const AWAY: Duration = Duration::from_secs(5 * 60);
 /// How large a watcher is, whatever the window measures. Odoo sends no
 /// notification from a page as narrow as a phone.
 const WATCHER: (f64, f64) = (1024.0, 768.0);
@@ -151,6 +162,10 @@ struct State {
     notices: VecDeque<(i32, Option<TabId>, InstanceId)>,
     badge: u32,
     agents: Agents,
+    /// Since when nobody can see the window: the app is hidden, the window is
+    /// minimized or covered, or the screen is locked. Only macOS says it, so
+    /// elsewhere somebody always can.
+    unseen: Option<Instant>,
     #[cfg(target_os = "macos")]
     hidden: Hidden,
 }
@@ -162,6 +177,10 @@ pub struct Agents {
     /// The app could not make the socket where they ask.
     out: bool,
 }
+
+/// How long after the system uncovers the hidden app the link may follow.
+#[cfg(target_os = "macos")]
+const UNCOVERED: Duration = Duration::from_secs(1);
 
 /// Whether the person hid the app. The system uncovers it to hand over a link,
 /// which looks the same as the person coming back, only that the link follows.
@@ -186,7 +205,7 @@ impl Hidden {
         match self {
             Self::No => false,
             Self::Yes => true,
-            Self::Until(then) => now.duration_since(then) < Duration::from_secs(1),
+            Self::Until(then) => now.duration_since(then) < UNCOVERED,
         }
     }
 }
@@ -212,6 +231,18 @@ struct Watcher {
     notify: RateLimiter,
     /// When it got its page.
     since: Instant,
+}
+
+/// Why a page closes and leaves its tab asleep.
+#[derive(Clone, Copy)]
+enum Why {
+    /// The person wants it.
+    Asked,
+    /// Nobody has looked at it for this long.
+    Idle(Duration),
+    /// The pages take too much memory, and nobody has looked at it for `grace`.
+    /// Once nobody has seen the window for `away`, a tab in sight goes too.
+    Memory { grace: Duration, away: Duration },
 }
 
 /// How often a page may show a notification, be it of a tab or a watcher.
@@ -268,6 +299,49 @@ impl State {
     fn heard(&self) -> impl Iterator<Item = (InstanceId, &str)> {
         let watchers = self.watchers.iter();
         watchers.map(|(instance, watcher)| (*instance, watcher.title.as_str()))
+    }
+
+    /// Whether the window went out of sight again. It had been out of sight since
+    /// `since` when it showed for a moment that nobody saw, so the time goes on
+    /// counting from then.
+    #[cfg(target_os = "macos")]
+    fn was_a_glimpse(&mut self, since: Instant) -> bool {
+        let Some(again) = &mut self.unseen else {
+            return false;
+        };
+        // The oldest one, when two links come one right after the other.
+        *again = since.min(*again);
+        true
+    }
+
+    /// What keeps a tab awake now, when that is why it would sleep.
+    fn keeps(&self, why: Why) -> Keeps {
+        match why {
+            Why::Asked => Keeps::Sight,
+            Why::Idle(_) => Keeps::SightOrInstance,
+            Why::Memory { away, .. } => {
+                let unseen = self.unseen.is_some_and(|since| since.elapsed() >= away);
+                if unseen { Keeps::Nothing } else { Keeps::Sight }
+            }
+        }
+    }
+
+    /// The tabs that may sleep now for this reason, the most forgotten first. The
+    /// person names the one they want, so none goes by itself for that.
+    fn idle(&self, why: Why) -> Vec<TabId> {
+        let limit = match why {
+            Why::Asked => return Vec::new(),
+            Why::Idle(limit) => limit,
+            Why::Memory { grace, .. } => grace,
+        };
+        self.tabs.idle(Instant::now(), limit, self.keeps(why))
+    }
+
+    /// Whether a tab may still sleep for this reason. Its page took a while to say
+    /// whether it would lose something, and the person may have come back to the
+    /// window, gone to the tab or pinned it meanwhile.
+    fn may_sleep(&self, id: TabId, why: Why) -> bool {
+        matches!(why, Why::Asked) || self.idle(why).contains(&id)
     }
 }
 
@@ -337,6 +411,12 @@ impl Shell {
     #[cfg(feature = "selftest")]
     pub fn last_notice(&self) -> Option<i32> {
         self.lock().notices.back().map(|(id, ..)| *id)
+    }
+
+    /// For how long nobody has seen the window, if nobody can now.
+    #[cfg(all(feature = "selftest", target_os = "macos"))]
+    pub fn unseen(&self) -> Option<Duration> {
+        self.lock().unseen.map(|since| since.elapsed())
     }
 
     /// The file of a finished download.
@@ -481,6 +561,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
     {
         ui.with_webview(|platform| crate::macos::install(&platform))?;
         seeker.with_webview(|platform| crate::macos::round_corners(&platform))?;
+        let handle = app.clone();
+        crate::macos::watch_sight(&window, move |seen| set_seen(&handle, seen));
     }
     let _ = &ui;
 
@@ -634,33 +716,111 @@ async fn rest_idle_tabs(app: AppHandle) {
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
         rest(&app, SLEEP_AFTER).await;
-        rest_heavy(&app, HEAVY, HEAVY_SLEEP_AFTER).await;
+        rest_heavy(&app, HEAVY, HEAVY_SLEEP_AFTER, AWAY).await;
+        let (budget, grace) = allowance(memory_pressure());
+        rest_to_fit(&app, budget, grace, AWAY).await;
         tend_watchers(&app, HEAVY, WATCHER_SETTLE).await;
     }
 }
 
+/// How many bytes the pages may take together, and how long a tab must have been
+/// out of sight to go when they take more. A system that runs short of memory
+/// needs all that the pages can give back, and sooner when it is critical, at 4,
+/// than when it only warns, at 2: many computers warn for hours.
+fn allowance(pressure: i32) -> (u64, Duration) {
+    match pressure {
+        4.. => (0, HEAVY_SLEEP_AFTER),
+        2.. => (0, BUDGET_GRACE),
+        _ => (BUDGET, BUDGET_GRACE),
+    }
+}
+
+/// How short of memory the system says it runs, 1 being not at all.
+#[cfg(target_os = "macos")]
+fn memory_pressure() -> i32 {
+    crate::macos::memory_pressure().unwrap_or(1)
+}
+
+/// Only macOS weighs the pages, so elsewhere there is nothing to give back.
+#[cfg(not(target_os = "macos"))]
+fn memory_pressure() -> i32 {
+    1
+}
+
 /// Closes the pages nobody has looked at for `limit`. Their tabs stay.
 pub async fn rest(app: &AppHandle, limit: Duration) {
-    let idle = app.state::<Shell>().lock().tabs.idle(Instant::now(), limit);
-    rest_tabs(app, idle).await;
+    let why = Why::Idle(limit);
+    let idle = app.state::<Shell>().lock().idle(why);
+    rest_tabs(app, idle, why).await;
 }
 
 /// Weighs the pages and closes the ones of `ceiling` bytes or more that nobody has
 /// looked at for `grace`: one of them can take more memory than all the others
-/// together. A heavy one that stays says so on its tab.
-pub async fn rest_heavy(app: &AppHandle, ceiling: u64, grace: Duration) {
+/// together. A heavy one that stays says so on its tab. Once nobody has seen the
+/// window for `away`, the one in sight goes too.
+pub async fn rest_heavy(app: &AppHandle, ceiling: u64, grace: Duration, away: Duration) {
+    let why = Why::Memory { grace, away };
     let weights = weights(app).await;
     let (marked, heavy) = {
         let shell = app.state::<Shell>();
         let mut state = shell.lock();
         let marked = state.tabs.weigh(&weights, ceiling);
-        (marked, state.tabs.heavy(Instant::now(), grace))
+        let keeps = state.keeps(why);
+        (marked, state.tabs.heavy(Instant::now(), grace, keeps))
     };
     // Not every minute: only when a tab has something else to show.
     if marked {
         changed(app);
     }
-    rest_tabs(app, heavy).await;
+    rest_tabs(app, heavy, why).await;
+}
+
+/// Closes the pages that nobody has looked at for `grace`, the most forgotten
+/// first, until the pages of the tabs and of the watchers take `budget` bytes or
+/// less together: several of a middle size add up to more than a heavy one. The
+/// last page of an instance goes at the end and only if it is large, because its
+/// watcher takes back part of what it frees. Once nobody has seen the window for
+/// `away`, the ones in sight are as any other.
+pub async fn rest_to_fit(app: &AppHandle, budget: u64, grace: Duration, away: Duration) {
+    let why = Why::Memory { grace, away };
+    let weights = weights(app).await;
+    let tabs = weights
+        .values()
+        .fold(0_u64, |sum, one| sum.saturating_add(*one));
+    let mut taken = tabs.saturating_add(watchers_weight(app).await);
+    let idle = app.state::<Shell>().lock().idle(why);
+    // First the ones that leave another page of their instance awake.
+    for last in [false, true] {
+        for id in &idle {
+            if taken <= budget {
+                return;
+            }
+            // A page that nobody could weigh gives nothing back that counts here.
+            let Some(weight) = weights.get(id) else {
+                continue;
+            };
+            // As it is now: the one before may have left this one alone.
+            let is_last = app.state::<Shell>().lock().tabs.is_last_awake(*id);
+            let Some(freed) = freed(*weight, is_last).filter(|_| is_last == last) else {
+                continue;
+            };
+            if rest_tab(app, *id, why).await {
+                // Weighing again would count a page that is still closing.
+                taken = taken.saturating_sub(freed);
+            }
+        }
+    }
+}
+
+/// How many bytes a page of this weight gives back when its tab goes to sleep, or
+/// `None` when that is not worth loading it again later. The last page of an
+/// instance leaves a watcher in its place, so it has to take twice what one does.
+fn freed(weight: u64, last: bool) -> Option<u64> {
+    if !last {
+        return Some(weight);
+    }
+    let freed = weight.saturating_sub(WATCHER_TAKES);
+    (freed >= WATCHER_TAKES).then_some(freed)
 }
 
 /// Gives another page to the watchers that take `ceiling` bytes or more, and to
@@ -716,6 +876,22 @@ async fn weights(app: &AppHandle) -> HashMap<TabId, u64> {
     weights
 }
 
+/// How many bytes the watchers take together.
+async fn watchers_weight(app: &AppHandle) -> u64 {
+    let watched: Vec<InstanceId> = {
+        let shell = app.state::<Shell>();
+        let state = shell.lock();
+        state.watchers.keys().copied().collect()
+    };
+    let mut weight = 0_u64;
+    for instance in watched {
+        if let Some(page) = app.get_webview(&watcher_label(instance)) {
+            weight = weight.saturating_add(footprint(&page).await.unwrap_or(0));
+        }
+    }
+    weight
+}
+
 /// How many bytes the page of a tab takes.
 pub async fn weight(app: &AppHandle, id: TabId) -> Option<u64> {
     footprint(&page_of(app, id)?).await
@@ -739,39 +915,53 @@ async fn footprint(_page: &Webview) -> Option<u64> {
 }
 
 /// Closes the pages of these tabs, except the ones that would lose something.
-async fn rest_tabs(app: &AppHandle, tabs: Vec<TabId>) {
-    let shell = app.state::<Shell>();
+async fn rest_tabs(app: &AppHandle, tabs: Vec<TabId>, why: Why) {
     for id in tabs {
-        let webview = {
-            let state = shell.lock();
-            if state.downloads.is_running(id) {
-                continue;
-            }
-            let tab = state.tabs.get(id);
-            tab.and_then(|tab| app.get_webview(&tab_label(tab)))
-        };
-        let Some(webview) = webview else { continue };
-        if !is_busy(&webview, PATIENCE).await {
-            put_to_sleep(app, id, &webview, false);
-        }
+        rest_tab(app, id, why).await;
     }
 }
 
-/// `asked` says that the person wants it, and not only the app to free memory.
-fn put_to_sleep(app: &AppHandle, id: TabId, webview: &Webview, asked: bool) {
+/// Closes the page of a tab, unless it would lose something. Says whether it did.
+async fn rest_tab(app: &AppHandle, id: TabId, why: Why) -> bool {
+    let webview = {
+        let shell = app.state::<Shell>();
+        let state = shell.lock();
+        if state.downloads.is_running(id) {
+            return false;
+        }
+        let tab = state.tabs.get(id);
+        tab.and_then(|tab| app.get_webview(&tab_label(tab)))
+    };
+    let Some(webview) = webview else { return false };
+    !is_busy(&webview, PATIENCE).await && put_to_sleep(app, id, &webview, why)
+}
+
+/// Says whether the tab went to sleep. What keeps it awake is looked at here, at
+/// the last moment: its page took a while to say whether it would lose something,
+/// and the person may have come back meanwhile.
+fn put_to_sleep(app: &AppHandle, id: TabId, webview: &Webview, why: Why) -> bool {
     // Odoo changes the address without loading a page.
     update_tab(app, id, None, webview.url().ok());
     let shell = app.state::<Shell>();
     let mut state = shell.lock();
+    let keeps = state.keeps(why);
     // The tab may have got another page while this one answered.
-    if has_page(&state, id, webview) && state.tabs.sleep(id, asked).is_some() {
+    let free = has_page(&state, id, webview) && state.may_sleep(id, why);
+    let slept = free && state.tabs.sleep(id, keeps).is_some();
+    if slept {
         // The marks go with the page.
-        state.finding.take_if(|finding| *finding == id);
+        let found = state.finding.take_if(|finding| *finding == id);
         drop(state);
         let _ = webview.close();
         changed(app);
+        if found.is_some() {
+            // The box to find a text has no page to look in. A tab in sight can
+            // sleep with it open, once nobody sees the window.
+            let _ = place_seeker(app);
+        }
         keep_watch(app);
     }
+    slept
 }
 
 /// Whether this is still the page of the tab.
@@ -820,7 +1010,7 @@ pub async fn sleep(app: &AppHandle, id: TabId) -> tauri::Result<()> {
         separate(app)?;
     }
     if let Some(webview) = page_of(app, id) {
-        put_to_sleep(app, id, &webview, true);
+        put_to_sleep(app, id, &webview, Why::Asked);
     }
     Ok(())
 }
@@ -2062,6 +2252,47 @@ pub fn answer_notification(app: &AppHandle, notification: i32) -> tauri::Result<
     target.map_or(Ok(()), |tab| activate_tab(app, tab))
 }
 
+/// The system says whether the person can see the window. When they can again, the
+/// tabs in sight that went to sleep meanwhile wake by themselves, without a click.
+#[cfg(target_os = "macos")]
+pub fn set_seen(app: &AppHandle, seen: bool) {
+    let shell = app.state::<Shell>();
+    let now = Instant::now();
+    let (since, uncovered) = {
+        let mut state = shell.lock();
+        if !seen {
+            state.unseen.get_or_insert(now);
+            return;
+        }
+        (state.unseen.take(), state.hidden.was_until(now))
+    };
+    // It was in sight already.
+    let Some(since) = since else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // The system uncovers a hidden app to hand it a link, and the app hides again
+        // if the link is for the browser. Nobody saw the window then, so it waits to
+        // know: the tabs stay asleep, and the time out of sight goes on counting.
+        if uncovered {
+            tokio::time::sleep(UNCOVERED).await;
+            if app.state::<Shell>().lock().was_a_glimpse(since) {
+                return;
+            }
+        }
+        if sleeps_in_sight(&app.state::<Shell>().lock()) {
+            // Loading a page is not for the main thread, where the system says this.
+            tauri::async_runtime::spawn_blocking(move || show_active(&app));
+        }
+    });
+}
+
+/// Whether a tab in sight has no page.
+#[cfg(target_os = "macos")]
+fn sleeps_in_sight(state: &State) -> bool {
+    let asleep = |id: &TabId| state.tabs.get(*id).is_some_and(|tab| tab.asleep);
+    state.tabs.in_sight().iter().any(asleep)
+}
+
 /// Cmd+H does not ask us. The window loses the keyboard a little before the app
 /// counts as hidden, so this looks from the next turn of the main thread.
 #[cfg(target_os = "macos")]
@@ -2378,10 +2609,94 @@ fn changed(app: &AppHandle) {
     let _ = app.emit_to(UI, "state", snapshot);
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_tab_in_sight_sleeps_only_for_memory_and_once_nobody_sees_the_window() {
+        let (now, never) = (Duration::ZERO, Duration::MAX);
+        let mut state = State::default();
+        let memory = |away| Why::Memory { grace: now, away };
+        assert_eq!(state.keeps(memory(now)), Keeps::Sight);
+        state.unseen = Some(Instant::now());
+        assert_eq!(state.keeps(memory(now)), Keeps::Nothing);
+        // Not yet for long enough.
+        assert_eq!(state.keeps(memory(never)), Keeps::Sight);
+        // The person and the passing of time leave the tabs in sight alone.
+        assert_eq!(state.keeps(Why::Asked), Keeps::Sight);
+        assert_eq!(state.keeps(Why::Idle(now)), Keeps::SightOrInstance);
+    }
+
+    #[test]
+    fn a_tab_that_the_person_went_to_or_pinned_meanwhile_stays_awake() {
+        let (now, never) = (Duration::ZERO, Duration::MAX);
+        let memory = |grace| Why::Memory { grace, away: never };
+        let mut state = State::default();
+        let address = Url::parse("https://a.test/").unwrap();
+        let instance = InstanceId::random();
+        let [first, second] = [(); 2].map(|()| state.tabs.open(instance, address.clone()));
+        state.tabs.activate(second);
+        assert!(state.may_sleep(first, memory(now)));
+        assert!(state.may_sleep(first, Why::Idle(now)));
+        // It has not been out of sight for long enough.
+        assert!(!state.may_sleep(first, memory(never)));
+        assert!(!state.may_sleep(first, Why::Idle(never)));
+        // The person went to it.
+        state.tabs.activate(first);
+        assert!(!state.may_sleep(first, memory(now)));
+        // The person pinned it, and only they send it to sleep then.
+        state.tabs.activate(second);
+        state.tabs.pin(first, true);
+        assert!(!state.may_sleep(first, memory(now)));
+        assert!(!state.may_sleep(first, Why::Idle(now)));
+        assert!(state.may_sleep(first, Why::Asked));
+    }
+
+    #[test]
+    fn the_last_page_of_an_instance_goes_only_if_it_frees_more_than_its_watcher_takes() {
+        let megabytes = |count: u64| count << 20;
+        // With another page of its instance awake, all of it comes back.
+        assert_eq!(freed(megabytes(200), false), Some(megabytes(200)));
+        assert_eq!(freed(megabytes(200), true), None);
+        assert_eq!(freed(megabytes(299), true), None);
+        assert_eq!(freed(megabytes(300), true), Some(megabytes(150)));
+        assert_eq!(freed(megabytes(1400), true), Some(megabytes(1250)));
+    }
+
+    #[test]
+    fn a_system_short_of_memory_takes_all_the_pages_and_sooner_when_it_is_critical() {
+        assert_eq!(allowance(1), (BUDGET, BUDGET_GRACE));
+        assert_eq!(allowance(2), (0, BUDGET_GRACE));
+        assert_eq!(allowance(4), (0, HEAVY_SLEEP_AFTER));
+        // A level that the system does not have today counts as the one below it.
+        assert_eq!(allowance(3), (0, BUDGET_GRACE));
+        assert_eq!(allowance(0), (BUDGET, BUDGET_GRACE));
+        assert!(HEAVY_SLEEP_AFTER < BUDGET_GRACE);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_glimpse_of_the_window_does_not_count_as_seeing_it() {
+        let hidden = Instant::now();
+        let [first, second, third] = [1, 2, 3].map(|seconds| hidden + Duration::from_secs(seconds));
+        let mut state = State::default();
+        // It stayed in sight: the person came back.
+        assert!(!state.was_a_glimpse(hidden));
+        assert_eq!(state.unseen, None);
+        // It went again, and the time out of sight counts from before.
+        state.unseen = Some(first);
+        assert!(state.was_a_glimpse(hidden));
+        assert_eq!(state.unseen, Some(hidden));
+        // Two links, one right after the other: each glimpse ends with the window out
+        // of sight since the one before, and the oldest time is the one that counts.
+        state.unseen = Some(third);
+        assert!(state.was_a_glimpse(hidden));
+        assert!(state.was_a_glimpse(second));
+        assert_eq!(state.unseen, Some(hidden));
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_a_link_right_after_uncovering_hides_again() {
         let start = Instant::now();

@@ -43,16 +43,29 @@ builds for Windows and Linux, but nobody has used it there day to day.
 - Opens with the tabs you had, and loads each one when you look at it.
 - Puts a tab to sleep after 15 minutes out of sight, to free its memory. Tabs with
   unsaved changes, a half-written message, a call or a point of sale stay awake,
-  and so does one tab per account to receive messages.
+  and so does one tab per account to receive messages, unless it has to free memory
+  as said below.
 - Does not wait that long, on macOS, for a page that takes 700 MB of memory or more:
   it goes to sleep after one minute out of sight, also when it is the last tab of
   its account. While such a page stays awake, its tab shows a red arrow that says
   how much it takes. A click on the arrow loads the page again, which frees what it
   had piled up. A page with unsaved work only reloads, so that it can save; then a
   second click frees it.
+- Counts what all the pages take together too, on macOS. Over 700 MB, the tabs that
+  you have not looked at for 5 minutes go to sleep until the rest fits: the most
+  forgotten first, and the last one of each account at the end and only if it is
+  large, because a page has to listen in its place. When macOS warns that the whole
+  system runs short of memory, all of those go, and when it is critical so does
+  every tab that has been out of sight for a minute. A tab with unsaved work stays
+  awake, as always.
+- Frees the pages in sight as well, on macOS, once nobody has seen the window for 5
+  minutes: the app is hidden, the window is minimized, covered by others or on
+  another desktop, or the screen is locked or asleep. A heavy one goes then, and so
+  do the others when the pages take too much together or the system runs short of
+  memory. They load again by themselves when you come back to the window.
 - Keeps receiving the messages of an account whose tabs all sleep, because the last
-  one was heavy or you put it to sleep yourself: a page of Odoo that you never see
-  listens in their place, and goes away when one of the tabs wakes.
+  one had to free memory or you put it to sleep yourself: a page of Odoo that you
+  never see listens in their place, and goes away when one of the tabs wakes.
 - Lists the files you save and shows them in their folder.
 - Turns Odoo's chat notifications into system notifications. A click on one goes
   to its tab, the icon shows how many messages are unread, and the list of accounts

@@ -64,6 +64,21 @@ pub enum Rest {
     Alone,
 }
 
+/// What may keep a tab awake when something sends it to sleep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keeps {
+    /// That it shows in the window, or that its page is light and the only one of
+    /// its instance: the watcher that would receive its messages takes a good part
+    /// of what it frees, and the tab would have to load again. For the tabs that
+    /// only time sends to sleep.
+    SightOrInstance,
+    /// Only that it shows in the window. The person asked, or the pages take too
+    /// much memory.
+    Sight,
+    /// Nothing: nobody can see the window, so nobody looks at the tabs in it.
+    Nothing,
+}
+
 /// Odoo puts the number of unread messages before the title: "(3) Sales".
 fn count(title: &str) -> Option<(u32, &str)> {
     let (count, rest) = title.strip_prefix('(')?.split_once(") ")?;
@@ -297,15 +312,10 @@ impl Tabs {
         }
     }
 
-    /// Puts a tab to sleep, unless it came into sight or became needed in the
-    /// meantime. When the person `asked`, only one in sight stays.
-    pub fn sleep(&mut self, id: TabId, asked: bool) -> Option<Tab> {
-        let free = if asked {
-            !self.in_sight().contains(&id)
-        } else {
-            self.can_sleep(id)
-        };
-        if !free {
+    /// Puts a tab to sleep, unless something `keeps` it awake: it may have come into
+    /// sight or become needed in the meantime.
+    pub fn sleep(&mut self, id: TabId, keeps: Keeps) -> Option<Tab> {
+        if !self.can_sleep(id, keeps) {
             return None;
         }
         let tab = self.get_mut(id)?;
@@ -318,12 +328,17 @@ impl Tabs {
         Some(tab.clone())
     }
 
-    /// Whether a tab may go to sleep by itself. A light page stays while it is the
-    /// only one of its instance: the watcher that would receive its messages takes
-    /// a good part of what it frees, and the tab would have to load again.
-    fn can_sleep(&self, id: TabId) -> bool {
-        let heavy = self.get(id).is_some_and(|tab| tab.heavy.is_some());
-        !self.in_sight().contains(&id) && (heavy || self.has_company(id))
+    /// Whether a tab has a page that may go, with what `keeps` it here.
+    fn can_sleep(&self, id: TabId, keeps: Keeps) -> bool {
+        let Some(tab) = self.get(id).filter(|tab| !tab.asleep) else {
+            return false;
+        };
+        let in_sight = self.in_sight().contains(&id);
+        match keeps {
+            Keeps::SightOrInstance => !in_sight && (tab.heavy.is_some() || self.has_company(id)),
+            Keeps::Sight => !in_sight,
+            Keeps::Nothing => true,
+        }
     }
 
     /// Whether another page of its instance is open.
@@ -335,15 +350,27 @@ impl Tabs {
         !tab.asleep && others.any(|other| other.instance == tab.instance && !other.asleep)
     }
 
-    /// The tabs nobody has looked at for a while, the most forgotten first.
-    pub fn idle(&self, now: Instant, limit: Duration) -> Vec<TabId> {
+    /// Whether this tab has the only page of its instance, so that a watcher has to
+    /// listen in its place once it sleeps.
+    pub fn is_last_awake(&self, id: TabId) -> bool {
+        self.get(id).is_some_and(|tab| !tab.asleep) && !self.has_company(id)
+    }
+
+    /// The tabs nobody has looked at for a while, the most forgotten first, except
+    /// the pinned ones and those that something `keeps` awake. When nothing keeps
+    /// the ones in sight, nobody can see the window: they come last, as the last
+    /// ones that the person saw, and whatever the limit, which counts from when a
+    /// tab left the front.
+    pub fn idle(&self, now: Instant, limit: Duration, keeps: Keeps) -> Vec<TabId> {
+        let in_sight = self.in_sight();
+        let shows = |tab: &Tab| in_sight.contains(&tab.id);
         let mut idle: Vec<&Tab> = self
             .list
             .iter()
-            .filter(|tab| !tab.pinned && self.can_sleep(tab.id))
-            .filter(|tab| now.saturating_duration_since(tab.left) >= limit)
+            .filter(|tab| !tab.pinned && self.can_sleep(tab.id, keeps))
+            .filter(|tab| shows(tab) || now.saturating_duration_since(tab.left) >= limit)
             .collect();
-        idle.sort_by_key(|tab| tab.left);
+        idle.sort_by_key(|tab| (shows(tab), tab.left));
         idle.into_iter().map(|tab| tab.id).collect()
     }
 
@@ -362,9 +389,9 @@ impl Tabs {
 
     /// The heavy pages that nobody has looked at for `grace`, the heaviest first.
     /// They sleep sooner than the idle ones, and also as the last page of their
-    /// instance.
-    pub fn heavy(&self, now: Instant, grace: Duration) -> Vec<TabId> {
-        let idle = self.idle(now, grace).into_iter();
+    /// instance. `keeps` is as in [`Tabs::idle`].
+    pub fn heavy(&self, now: Instant, grace: Duration, keeps: Keeps) -> Vec<TabId> {
+        let idle = self.idle(now, grace, keeps).into_iter();
         let mut heavy: Vec<&Tab> = idle.filter_map(|id| self.get(id)).collect();
         heavy.retain(|tab| tab.heavy.is_some());
         // The order of the idle ones stays among those that weigh the same.
@@ -555,7 +582,7 @@ mod tests {
         assert!(tabs.session().tabs.iter().all(|t| t.url.as_str() == plain));
         // The open page keeps its address.
         assert_ne!(tabs.get(ids[0]).unwrap().url.as_str(), plain);
-        let asleep = tabs.sleep(ids[0], false).unwrap();
+        let asleep = tabs.sleep(ids[0], Keeps::SightOrInstance).unwrap();
         assert_eq!((asleep.url.as_str(), asleep.developer_mode), (plain, None));
         tabs.close(ids[1]);
         assert_eq!(tabs.take_closed(0).unwrap().url.as_str(), plain);
@@ -640,21 +667,27 @@ mod tests {
         let (mut tabs, ids) = tabs(3);
         let other = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
         // The active tab belongs to another instance, so one of these must stay.
-        assert_eq!(tabs.idle(Instant::now(), LATER), []);
-        assert_eq!(tabs.idle(Instant::now() + LATER, LATER), ids);
-        assert!(tabs.sleep(ids[0], false).is_some());
-        assert!(tabs.sleep(ids[0], false).is_none());
-        assert!(tabs.sleep(ids[1], false).is_some());
-        assert!(tabs.sleep(ids[2], false).is_none());
-        assert!(tabs.sleep(other, false).is_none());
-        assert_eq!(tabs.idle(Instant::now() + LATER, LATER), []);
+        assert_eq!(tabs.idle(Instant::now(), LATER, Keeps::SightOrInstance), []);
+        assert_eq!(
+            tabs.idle(Instant::now() + LATER, LATER, Keeps::SightOrInstance),
+            ids
+        );
+        assert!(tabs.sleep(ids[0], Keeps::SightOrInstance).is_some());
+        assert!(tabs.sleep(ids[0], Keeps::SightOrInstance).is_none());
+        assert!(tabs.sleep(ids[1], Keeps::SightOrInstance).is_some());
+        assert!(tabs.sleep(ids[2], Keeps::SightOrInstance).is_none());
+        assert!(tabs.sleep(other, Keeps::SightOrInstance).is_none());
+        assert_eq!(
+            tabs.idle(Instant::now() + LATER, LATER, Keeps::SightOrInstance),
+            []
+        );
     }
 
     #[test]
     fn a_tab_that_wakes_gets_a_new_page() {
         let (mut tabs, ids) = tabs(2);
         assert!(!tabs.wake(ids[0]));
-        let before = tabs.sleep(ids[0], false).unwrap().page;
+        let before = tabs.sleep(ids[0], Keeps::SightOrInstance).unwrap().page;
         assert!(tabs.wake(ids[0]));
         assert_ne!(tabs.get(ids[0]).unwrap().page, before);
     }
@@ -727,13 +760,16 @@ mod tests {
         tabs.activate(ids[0]);
         tabs.pair_with_active(ids[1]);
         let later = Instant::now() + Duration::from_secs(3600);
-        assert_eq!(tabs.idle(later, Duration::from_secs(900)), [ids[2]]);
-        assert!(tabs.sleep(ids[1], false).is_none());
+        assert_eq!(
+            tabs.idle(later, Duration::from_secs(900), Keeps::SightOrInstance),
+            [ids[2]]
+        );
+        assert!(tabs.sleep(ids[1], Keeps::SightOrInstance).is_none());
         // The person can still send it to sleep, and then it leaves the pair.
         assert_eq!(tabs.rest(ids[1]), Rest::Free(None));
-        assert!(tabs.sleep(ids[1], true).is_none());
+        assert!(tabs.sleep(ids[1], Keeps::Sight).is_none());
         tabs.separate();
-        assert!(tabs.sleep(ids[1], true).is_some());
+        assert!(tabs.sleep(ids[1], Keeps::Sight).is_some());
     }
 
     #[test]
@@ -785,7 +821,10 @@ mod tests {
         tabs.get_mut(other).unwrap().title = "(draft) Inbox".into();
         assert_eq!(tabs.unread([]), 3);
         assert_eq!(each(&tabs), BTreeMap::from([(first, 3)]));
-        assert_eq!(tabs.sleep(ids[0], false).unwrap().title, "Sales");
+        assert_eq!(
+            tabs.sleep(ids[0], Keeps::SightOrInstance).unwrap().title,
+            "Sales"
+        );
         assert_eq!(tabs.session().tabs[1].title, "Contacts");
     }
 
@@ -824,13 +863,16 @@ mod tests {
     fn pinned_tabs_do_not_leave_by_themselves() {
         let (mut tabs, ids) = tabs(4);
         tabs.pin(ids[0], true);
-        assert_eq!(tabs.idle(Instant::now() + LATER, LATER), [ids[1], ids[2]]);
+        assert_eq!(
+            tabs.idle(Instant::now() + LATER, LATER, Keeps::SightOrInstance),
+            [ids[1], ids[2]]
+        );
         assert_eq!(tabs.closable(ids[2], false), [ids[1], ids[3]]);
         assert_eq!(tabs.closable(ids[1], true), [ids[2], ids[3]]);
         assert_eq!(tabs.closable(ids[0], true), [ids[1], ids[2], ids[3]]);
         assert_eq!(tabs.closable(ids[3], true), []);
         // The person can still ask for it.
-        assert!(tabs.sleep(ids[0], true).is_some());
+        assert!(tabs.sleep(ids[0], Keeps::Sight).is_some());
     }
 
     const MINUTE: Duration = Duration::from_secs(60);
@@ -846,13 +888,16 @@ mod tests {
         let weights = [(ids[0], 700), (ids[1], 599), (ids[2], 1500), (ids[3], 2000)];
         tabs.weigh(&megabytes(&weights), CEILING);
         // Not at once: the person may be going from one tab to another and back.
-        assert_eq!(tabs.heavy(Instant::now(), MINUTE), []);
+        assert_eq!(tabs.heavy(Instant::now(), MINUTE, Keeps::Sight), []);
         // The heaviest first. The one in sight stays, and the light one waits like
         // any other.
         let later = Instant::now() + MINUTE;
-        assert_eq!(tabs.heavy(later, MINUTE), [ids[2], ids[0]]);
-        assert_eq!(tabs.idle(later, MINUTE), [ids[0], ids[1], ids[2]]);
-        assert_eq!(tabs.idle(later, LATER), []);
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Sight), [ids[2], ids[0]]);
+        assert_eq!(
+            tabs.idle(later, MINUTE, Keeps::SightOrInstance),
+            [ids[0], ids[1], ids[2]]
+        );
+        assert_eq!(tabs.idle(later, LATER, Keeps::SightOrInstance), []);
     }
 
     #[test]
@@ -863,11 +908,17 @@ mod tests {
         let weights = [(ids[0], 900), (ids[1], 800), (ids[2], 700)];
         tabs.weigh(&megabytes(&weights), CEILING);
         // One is pinned and one is in sight.
-        assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE), [ids[1]]);
+        assert_eq!(
+            tabs.heavy(Instant::now() + LATER, MINUTE, Keeps::Sight),
+            [ids[1]]
+        );
         assert!(tabs.list().iter().all(|tab| tab.heavy.is_some()));
         // The mark goes with the page.
-        assert_eq!(tabs.sleep(ids[1], false).unwrap().heavy, None);
-        assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE), []);
+        assert_eq!(
+            tabs.sleep(ids[1], Keeps::SightOrInstance).unwrap().heavy,
+            None
+        );
+        assert_eq!(tabs.heavy(Instant::now() + LATER, MINUTE, Keeps::Sight), []);
     }
 
     #[test]
@@ -877,21 +928,126 @@ mod tests {
         let later = Instant::now() + LATER;
         // In sight it stays, however heavy.
         tabs.weigh(&megabytes(&[(alone, 900)]), CEILING);
-        assert_eq!(tabs.heavy(later, MINUTE), []);
-        assert!(tabs.sleep(alone, false).is_none());
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Sight), []);
+        assert!(tabs.sleep(alone, Keeps::SightOrInstance).is_none());
         tabs.activate(ids[1]);
         // Light, it stays as well: a watcher in its place would free little.
         tabs.weigh(&HashMap::new(), CEILING);
-        assert_eq!(tabs.idle(later, MINUTE), [ids[0]]);
-        assert!(tabs.sleep(alone, false).is_none());
+        assert_eq!(tabs.idle(later, MINUTE, Keeps::SightOrInstance), [ids[0]]);
+        assert!(tabs.sleep(alone, Keeps::SightOrInstance).is_none());
         tabs.weigh(&megabytes(&[(alone, 900)]), CEILING);
-        assert_eq!(tabs.heavy(later, MINUTE), [alone]);
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Sight), [alone]);
         // Not a pinned one, which only the person sends to sleep.
         tabs.pin(alone, true);
-        assert_eq!(tabs.heavy(later, MINUTE), []);
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Sight), []);
         tabs.pin(alone, false);
-        assert!(tabs.sleep(alone, false).is_some());
+        assert!(tabs.sleep(alone, Keeps::SightOrInstance).is_some());
         assert!(tabs.get(alone).unwrap().asleep);
+    }
+
+    #[test]
+    fn pages_that_take_too_much_together_go_the_most_forgotten_first() {
+        let (mut tabs, ids) = tabs(4);
+        // The person went back to the first one for a moment.
+        tabs.activate(ids[0]);
+        tabs.activate(ids[3]);
+        let later = Instant::now() + LATER;
+        // Not the one in sight, nor one that was looked at a moment ago.
+        assert_eq!(
+            tabs.idle(later, MINUTE, Keeps::Sight),
+            [ids[1], ids[2], ids[0]]
+        );
+        assert_eq!(tabs.idle(Instant::now(), MINUTE, Keeps::Sight), []);
+        // One that sleeps has no page to give back.
+        assert!(tabs.sleep(ids[2], Keeps::Sight).is_some());
+        assert_eq!(tabs.idle(later, MINUTE, Keeps::Sight), [ids[1], ids[0]]);
+        assert!(tabs.sleep(ids[2], Keeps::Sight).is_none());
+    }
+
+    #[test]
+    fn the_last_page_of_an_instance_goes_too_when_they_take_too_much() {
+        let (mut tabs, ids) = tabs(2);
+        let alone = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
+        tabs.activate(ids[1]);
+        let later = Instant::now() + LATER;
+        // Light, it stays for as long as only time has passed.
+        assert_eq!(tabs.idle(later, MINUTE, Keeps::SightOrInstance), [ids[0]]);
+        // A watcher receives its messages.
+        assert_eq!(tabs.idle(later, MINUTE, Keeps::Sight), [ids[0], alone]);
+        assert!(tabs.sleep(alone, Keeps::Sight).is_some());
+        assert_eq!(tabs.watched().len(), 1);
+    }
+
+    #[test]
+    fn a_window_that_nobody_sees_keeps_no_tab_awake() {
+        let (mut tabs, ids) = tabs(4);
+        tabs.activate(ids[1]);
+        tabs.pair_with_active(ids[3]);
+        let later = Instant::now() + LATER;
+        // While somebody can see it, the two in sight stay.
+        assert_eq!(tabs.idle(later, MINUTE, Keeps::Sight), [ids[0], ids[2]]);
+        assert!(tabs.sleep(ids[3], Keeps::Sight).is_none());
+        // Then nobody looks at them either. They go last, as the last ones that the
+        // person saw, and however long ago they came into sight.
+        assert_eq!(
+            tabs.idle(later, MINUTE, Keeps::Nothing),
+            [ids[0], ids[2], ids[1], ids[3]]
+        );
+        assert_eq!(
+            tabs.idle(Instant::now(), MINUTE, Keeps::Nothing),
+            [ids[1], ids[3]]
+        );
+        // The tab stays in its place, to wake there when the person comes back.
+        assert!(tabs.sleep(ids[1], Keeps::Nothing).is_some());
+        assert!(tabs.get(ids[1]).unwrap().asleep);
+        assert_eq!(tabs.active(), Some(ids[1]));
+        assert_eq!(tabs.in_sight(), [ids[1], ids[3]]);
+        assert_eq!(
+            tabs.idle(later, MINUTE, Keeps::Nothing),
+            [ids[0], ids[2], ids[3]]
+        );
+    }
+
+    #[test]
+    fn a_heavy_page_in_sight_sleeps_once_nobody_sees_the_window() {
+        let (mut tabs, ids) = tabs(3);
+        let weights = [(ids[0], 700), (ids[1], 100), (ids[2], 900)];
+        tabs.weigh(&megabytes(&weights), CEILING);
+        let later = Instant::now() + MINUTE;
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Sight), [ids[0]]);
+        // The heaviest first, as always. A light one is not for this rule.
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Nothing), [ids[2], ids[0]]);
+        // Not a pinned one, which only the person sends to sleep.
+        tabs.pin(ids[2], true);
+        assert_eq!(tabs.heavy(later, MINUTE, Keeps::Nothing), [ids[0]]);
+    }
+
+    #[test]
+    fn pinned_tabs_stay_awake_whatever_the_reason() {
+        let (mut tabs, ids) = tabs(3);
+        tabs.pin(ids[0], true);
+        // Also the one in sight.
+        tabs.pin(ids[2], true);
+        tabs.weigh(&megabytes(&[(ids[0], 900), (ids[2], 900)]), CEILING);
+        let later = Instant::now() + LATER;
+        for keeps in [Keeps::SightOrInstance, Keeps::Sight, Keeps::Nothing] {
+            assert_eq!(tabs.idle(later, MINUTE, keeps), [ids[1]]);
+            assert_eq!(tabs.heavy(later, MINUTE, keeps), []);
+        }
+    }
+
+    #[test]
+    fn the_last_page_of_an_instance_is_the_one_that_a_watcher_replaces() {
+        let (mut tabs, ids) = tabs(2);
+        let other = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
+        let last = |tabs: &Tabs| [ids[0], ids[1], other].map(|id| tabs.is_last_awake(id));
+        assert_eq!(last(&tabs), [false, false, true]);
+        tabs.sleep(ids[0], Keeps::Sight);
+        // One that sleeps has no page to replace.
+        assert_eq!(last(&tabs), [false, true, true]);
+        tabs.wake(ids[0]);
+        tabs.close(other);
+        assert_eq!(last(&tabs), [false, false, false]);
     }
 
     #[test]
@@ -902,12 +1058,12 @@ mod tests {
         let second = tabs.get(other).unwrap().instance;
         // Each one has a page that receives its messages.
         assert_eq!(tabs.watched(), BTreeSet::new());
-        tabs.sleep(ids[0], false);
+        tabs.sleep(ids[0], Keeps::SightOrInstance);
         assert_eq!(tabs.watched(), BTreeSet::new());
-        tabs.sleep(ids[1], true);
+        tabs.sleep(ids[1], Keeps::Sight);
         assert_eq!(tabs.watched(), BTreeSet::from([first]));
         tabs.activate(ids[1]);
-        tabs.sleep(other, true);
+        tabs.sleep(other, Keeps::Sight);
         assert_eq!(tabs.watched(), BTreeSet::from([first, second]));
         tabs.wake(ids[0]);
         assert_eq!(tabs.watched(), BTreeSet::from([second]));
@@ -923,8 +1079,8 @@ mod tests {
         let first = tabs.get(ids[0]).unwrap().instance;
         let second = tabs.get(other).unwrap().instance;
         tabs.get_mut(other).unwrap().title = "(2) Inbox".into();
-        tabs.sleep(ids[0], true);
-        tabs.sleep(ids[1], true);
+        tabs.sleep(ids[0], Keeps::Sight);
+        tabs.sleep(ids[1], Keeps::Sight);
         let watchers = [(first, "(3) Odoo")];
         assert_eq!(tabs.unread(watchers), 5);
         assert_eq!(
@@ -954,7 +1110,7 @@ mod tests {
         // A page that nobody could weigh is not heavy, and one that is gone even less.
         assert!(tabs.weigh(&HashMap::new(), CEILING));
         assert_eq!(heavy(&tabs), None);
-        assert!(tabs.sleep(ids[0], false).is_some());
+        assert!(tabs.sleep(ids[0], Keeps::SightOrInstance).is_some());
         assert!(!tabs.weigh(&megabytes(&[(ids[0], 1500)]), CEILING));
         assert_eq!(heavy(&tabs), None);
     }
@@ -970,7 +1126,7 @@ mod tests {
         assert_eq!((renewed.heavy, renewed.asleep), (None, false));
         assert_eq!(tabs.get(ids[1]), Some(&renewed));
         // A tab without a page has none to replace.
-        assert!(tabs.sleep(ids[0], false).is_some());
+        assert!(tabs.sleep(ids[0], Keeps::SightOrInstance).is_some());
         assert!(tabs.renew(ids[0]).is_none());
     }
 
@@ -1016,11 +1172,11 @@ mod tests {
     fn the_active_tab_leaves_its_place_to_rest() {
         let (mut tabs, ids) = tabs(3);
         assert_eq!(tabs.rest(ids[0]), Rest::Free(None));
-        tabs.sleep(ids[1], true);
+        tabs.sleep(ids[1], Keeps::Sight);
         assert_eq!(tabs.rest(ids[1]), Rest::Asleep);
         // An awake one goes before a more recent one that has to load.
         assert_eq!(tabs.rest(ids[2]), Rest::Free(Some(ids[0])));
-        tabs.sleep(ids[0], true);
+        tabs.sleep(ids[0], Keeps::Sight);
         assert!(matches!(tabs.rest(ids[2]), Rest::Free(Some(_))));
 
         // Also the last page of its instance: a watcher takes its messages. The one
@@ -1028,11 +1184,11 @@ mod tests {
         let other = tabs.open(InstanceId::random(), Url::parse("https://a.test/").unwrap());
         assert_eq!(tabs.rest(other), Rest::Free(Some(ids[2])));
         assert_eq!(tabs.rest(ids[2]), Rest::Free(None));
-        assert!(tabs.sleep(ids[2], true).is_some());
+        assert!(tabs.sleep(ids[2], Keeps::Sight).is_some());
         // Not while it shows: first the other tab takes its place.
-        assert!(tabs.sleep(other, true).is_none());
+        assert!(tabs.sleep(other, Keeps::Sight).is_none());
         tabs.activate(ids[2]);
-        assert!(tabs.sleep(other, true).is_some());
+        assert!(tabs.sleep(other, Keeps::Sight).is_some());
 
         // The only tab has nobody to leave the front to.
         let (alone, ids) = self::tabs(1);

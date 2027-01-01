@@ -34,6 +34,7 @@ const TEXT = {
         invalid_host: "Write the name of each site, such as login.microsoftonline.com.",
         downloads: "Downloads", noDownloads: "Files you save from Odoo appear here until you close the app.",
         running: "Saving…", done: "Show in folder", failed: "Not saved", asleep: "Asleep: loads when you open it",
+        heavy: (gigabytes) => `This page uses ${gigabytes} GB of memory\nClick to load it again and free what it has piled up`,
         developer: {
             off: "Developer mode of Odoo: off\nClick to turn it on, double-click to load the assets too",
             on: "Developer mode of Odoo: on\nClick to turn it off, double-click to load the assets too",
@@ -95,6 +96,7 @@ const TEXT = {
         invalid_host: "Escribe el nombre de cada sitio, como login.microsoftonline.com.",
         downloads: "Descargas", noDownloads: "Los archivos que guardes desde Odoo aparecen aquí hasta que cierres la app.",
         running: "Guardando…", done: "Ver en la carpeta", failed: "No se guardó", asleep: "Dormida: carga cuando la abras",
+        heavy: (gigabytes) => `Esta página usa ${gigabytes} GB de memoria\nClic para cargarla de nuevo y liberar lo que ha acumulado`,
         developer: {
             off: "Modo desarrollador de Odoo: apagado\nClic para activarlo, doble clic para cargar también los assets",
             on: "Modo desarrollador de Odoo: activo\nClic para apagarlo, doble clic para cargar también los assets",
@@ -180,6 +182,13 @@ function tabElement(tab, state) {
         invoke("ui_show_tab_menu", { tab: tab.id, labels: text.menu });
     });
     element.append(open, close);
+    if (tab.heavy) {
+        // It comes in tenths of a gigabyte.
+        const gigabytes = (tab.heavy / 10).toLocaleString(language, { minimumFractionDigits: 1 });
+        const heavy = button("heavy", "↻", () => invoke("ui_renew_tab", { tab: tab.id }));
+        describe(heavy, text.heavy(gigabytes));
+        close.before(heavy);
+    }
     return element;
 }
 
@@ -515,7 +524,7 @@ function release() {
 // the document so that it keeps receiving the pointer.
 function startDrag(down, element, tab) {
     // On macOS, Ctrl and a click open the menu.
-    if (down.button !== 0 || down.ctrlKey || down.target.closest(".close")) return;
+    if (down.button !== 0 || down.ctrlKey || down.target.closest(".close, .heavy")) return;
     const along = preferences.tabs_side === "left" ? "clientY" : "clientX";
     const [start, size] = along === "clientY" ? ["top", "height"] : ["left", "width"];
     const middle = (other) => {

@@ -10,6 +10,7 @@ fn main() {
         "ui_open_tab",
         "ui_activate_tab",
         "ui_close_tab",
+        "ui_renew_tab",
         "ui_move_tab",
         "ui_show_tab_menu",
         "ui_reopen_tab",

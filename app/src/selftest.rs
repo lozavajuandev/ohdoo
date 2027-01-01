@@ -465,6 +465,7 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
                 ['ui_change_instance', { instance: 'x', changes: { name: 'x', color: 0, kind: 'test', sign_in_hosts: '', agents: true } }],
                 ['ui_copy_for_agent', { how: 'command' }],
                 ['ui_find_in_page', { text: 'x', step: 0 }],
+                ['ui_renew_tab', { tab: 1 }],
                 ['ui_read_record', { instance: 'x', record: { of: { model: 'res.users' }, id: 1 }, with: null }],
                 ['plugin:event|listen', { event: 'state', target: { kind: 'Any' }, handler: 1 }],
                 ['plugin:opener|open_url', { url: 'https://x.test' }],
@@ -601,6 +602,32 @@ fn local_pages(app: &AppHandle, report: &mut Report) -> Outcome {
     );
     // Those two put the other tabs to sleep, and with them their pages.
     let a3 = Page::open(app, first, &format!("{home}/"))?;
+    #[cfg(target_os = "macos")]
+    {
+        let heavy = Page::open(app, first, &format!("{home}/heavy"))?;
+        let light = Page::open(app, first, &format!("{home}/light"))?;
+        report.add("the app knows how much memory a page takes", {
+            weighing(app, &heavy, &light)
+        });
+        a3.activate()?;
+        report.add(
+            "a heavy page out of sight sleeps, and a light one stays awake",
+            {
+                rest_heavy_now(app);
+                let left = awake(app);
+                same(
+                    [heavy.tab, light.tab].map(|tab| left.contains(&tab)),
+                    [false, true],
+                )
+            },
+        );
+        report.add(
+            "the mark of a heavy tab loads its page again and frees its memory",
+            renewing(app, heavy.tab),
+        );
+        a3.activate()?;
+        shell::close_tabs(app, &[heavy.tab, light.tab]).map_err(text)?;
+    }
     #[cfg(target_os = "macos")]
     report.add("closing the window keeps the app and its pages", {
         closing_the_window(app, &a3)
@@ -1556,6 +1583,108 @@ fn sleeping(app: &AppHandle, page: &Page) -> Outcome {
     woken
         .run("return (await fetch('/whoami')).text()")
         .and_then(|user| same(user, "user=alice".into()))
+}
+
+/// Between what a made-up page weighs and what it weighs with `BALLAST`.
+#[cfg(target_os = "macos")]
+const CEILING: u64 = 200 << 20;
+
+/// Some 370 MB of what fills a page of Odoo: objects and texts that stay.
+#[cfg(target_os = "macos")]
+const BALLAST: &str = "window.ballast = Array.from({ length: 3e6 },
+    (_, i) => ({ i, text: 'row ' + i + ' of a made-up list' })); 0";
+
+#[cfg(target_os = "macos")]
+fn weight(app: &AppHandle, tab: TabId) -> Outcome<u64> {
+    let weight = tauri::async_runtime::block_on(shell::weight(app, tab));
+    weight.ok_or_else(|| "nobody says how much the page takes".into())
+}
+
+/// Makes a page heavy and returns what it weighs then.
+#[cfg(target_os = "macos")]
+fn load(app: &AppHandle, page: &Page) -> Outcome<u64> {
+    page.js(BALLAST)?;
+    wait("the page to be heavy", || {
+        weight(app, page.tab).ok().filter(|now| *now >= CEILING)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn rest_heavy_now(app: &AppHandle) {
+    tauri::async_runtime::block_on(shell::rest_heavy(app, CEILING, Duration::ZERO));
+}
+
+/// Leaves the first page heavy. Each one has its own process, so the other stays light.
+#[cfg(target_os = "macos")]
+fn weighing(app: &AppHandle, heavy: &Page, light: &Page) -> Outcome {
+    let before = weight(app, heavy.tab)?;
+    load(app, heavy)?;
+    let other = weight(app, light.tab)?;
+    if before == 0 || before >= CEILING || other >= CEILING {
+        return Err(format!("two small pages take {before} and {other} bytes"));
+    }
+    Ok(())
+}
+
+/// A heavy page in sight stays, and its tab offers to load it again. That gives
+/// it a new process: the engine keeps the memory of a page that only reloads.
+#[cfg(target_os = "macos")]
+fn renewing(app: &AppHandle, tab: TabId) -> Outcome {
+    let in_front = || {
+        let webview = shell::active_webview(app).ok_or("the tab has no page")?;
+        let app = app.clone();
+        Ok::<_, String>(Page { app, tab, webview })
+    };
+    shell::activate_tab(app, tab).map_err(text)?;
+    let page = in_front()?;
+    page.ready()?;
+
+    // One with a half-written message only reloads, which lets it save.
+    page.js(
+        "{ const field = document.createElement('textarea'); field.className = 'o-mail-Composer-input';
+           field.value = 'half a message'; document.body.append(field); window.__old = true;
+           localStorage.removeItem('saved');
+           addEventListener('beforeunload', () => localStorage.setItem('saved', 'yes')); 0 }",
+    )?;
+    tauri::async_runtime::block_on(shell::renew(app, tab)).map_err(text)?;
+    wait("the same page to load again", || {
+        (page.js("!window.__old && document.readyState === 'complete'") == Ok(true.into()))
+            .then_some(())
+    })?;
+    same(page.js("localStorage.getItem('saved')")?, "yes".into())?;
+
+    let loaded = load(app, &page)?;
+    rest_heavy_now(app);
+    same(awake(app).contains(&tab), true)?;
+
+    let interface = Page {
+        app: app.clone(),
+        tab,
+        webview: app.get_webview(shell::UI).ok_or("no interface")?,
+    };
+    let mark = "document.querySelector('.tab[data-active] > .heavy')";
+    let says = wait("the mark on the tab", || {
+        let title = interface.js(&format!("{mark}?.title ?? null")).ok()?;
+        title.as_str().map(str::to_owned)
+    })?;
+    if !says.contains(" GB ") {
+        return Err(format!("the mark says {says:?}"));
+    }
+    picture(app, "heavy")?;
+    interface.js(&format!("{mark}.click(); 0"))?;
+    let renewed = wait("another page for the tab", || {
+        in_front()
+            .ok()
+            .filter(|new| new.webview.label() != page.webview.label())
+    })?;
+    renewed.ready()?;
+    let now = weight(app, tab)?;
+    if now > loaded / 2 {
+        return Err(format!("it took {loaded} bytes, and now {now}"));
+    }
+    wait("the mark to go", || {
+        (interface.js(&format!("{mark} === null")) == Ok(true.into())).then_some(())
+    })
 }
 
 fn restoring(app: &AppHandle) -> Outcome {

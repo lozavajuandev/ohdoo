@@ -41,6 +41,8 @@ tokio = { version = "1", features = ["io-util", "net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+# What the system says of the memory of a process, which is a long struct to copy by hand.
+libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSResponder", "NSView", "NSWindow", "NSEvent", "NSApplication", "NSMenu", "NSMenuItem", "NSButton", "NSControl", "NSGraphics", "NSAlert", "NSBitmapImageRep", "NSImageRep", "NSWorkspace", "objc2-core-graphics"] }
 objc2-core-foundation = "0.3"

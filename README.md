@@ -44,6 +44,11 @@ builds for Windows and Linux, but nobody has used it there day to day.
 - Puts a tab to sleep after 15 minutes out of sight, to free its memory. Tabs with
   unsaved changes, a half-written message, a call or a point of sale stay awake,
   and so does one tab per account to receive messages.
+- Does not wait that long, on macOS, for a page that takes 700 MB of memory or more:
+  it goes to sleep after one minute out of sight. While such a page stays awake, its
+  tab shows a red arrow that says how much it takes. A click on the arrow loads the
+  page again, which frees what it had piled up. A page with unsaved work only
+  reloads, so that it can save; then a second click frees it.
 - Lists the files you save and shows them in their folder.
 - Turns Odoo's chat notifications into system notifications. A click on one goes
   to its tab, the icon shows how many messages are unread, and the list of accounts
@@ -125,6 +130,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Passkeys on macOS need an Apple entitlement that the project does not have.
 - Odoo calls may not work on Linux, where WebKitGTK lacks WebRTC.
 - Notifications arrive only while the app is open.
+- A page that shows thousands of rows at once takes a gigabyte or more by itself.
+  The app frees it when you are not looking at it, but cannot make it lighter
+  while you are.
 
 ## Build
 

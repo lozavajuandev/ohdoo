@@ -71,6 +71,12 @@ fn answer(mut stream: TcpStream) -> io::Result<()> {
                 format!("<script>var odoo = {{ debug: '{mode}' }};</script>{HOME}"),
             )
         }
+        // The client of Odoo, where a watcher listens, with what Odoo leaves in
+        // every page it makes.
+        "/web" => (
+            "Content-Type: text/html".into(),
+            format!("<script>var odoo = {{ debug: '' }};</script>{HOME}"),
+        ),
         "/kept" => (
             "Content-Type: text/html\r\nCache-Control: no-cache".into(),
             format!("<script src=\"/kept.js\"></script>{HOME}"),

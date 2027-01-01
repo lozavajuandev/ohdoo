@@ -62,7 +62,6 @@ pub struct Labels {
     unpin: String,
     sleep: String,
     sleep_unsaved: String,
-    sleep_needed: String,
     sleep_others: String,
     close: String,
     close_others: String,
@@ -96,7 +95,6 @@ pub async fn show(app: &AppHandle, id: TabId, text: Labels) -> tauri::Result<()>
     let (rest, others, after) = shell.menu_state(id);
     let can_rest = matches!(rest, Rest::Free(_)) && !unsaved;
     let sleep = match rest {
-        Rest::Needed => &text.sleep_needed,
         Rest::Free(_) if unsaved => &text.sleep_unsaved,
         _ => &text.sleep,
     };

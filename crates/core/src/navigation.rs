@@ -19,7 +19,7 @@ pub enum Decision {
 /// A tab only ever shows its own instance or its sign-in provider. Embedded
 /// frames may load the web (maps, videos, payments), never local content.
 pub fn decide(instance: &Instance, url: &Url, frame: Frame) -> Decision {
-    if instance.owns(url) || matches!(url.as_str(), "about:blank" | "about:srcdoc") {
+    if is_inside(instance, url) {
         return Decision::Allow;
     }
     match (url.scheme(), frame) {
@@ -28,6 +28,14 @@ pub fn decide(instance: &Instance, url: &Url, frame: Frame) -> Decision {
         _ if is_openable_externally(url) => Decision::OpenExternally,
         _ => Decision::Block,
     }
+}
+
+/// Whether an address is of the instance itself, or an empty page for it to fill.
+/// A watcher goes nowhere else: nobody is there to sign in or to look at another
+/// site. That holds for its frames too where the engine asks about them, which the
+/// one of Windows does not.
+pub fn is_inside(instance: &Instance, url: &Url) -> bool {
+    instance.owns(url) || matches!(url.as_str(), "about:blank" | "about:srcdoc")
 }
 
 /// Schemes we hand to the system. Anything else could start another program
@@ -74,6 +82,30 @@ mod tests {
         ];
         for (url, expected) in cases {
             assert_eq!(check(url, Frame::Main), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_watcher_stays_in_its_instance() {
+        let instance = Instance::new("", parse_address("erp.example.com").unwrap());
+        let cases = [
+            ("https://erp.example.com/odoo/discuss", true),
+            ("blob:https://erp.example.com/0b1c", true),
+            ("about:blank", true),
+            ("about:srcdoc", true),
+            // Nobody is there to sign in, nor to look at a map.
+            ("https://accounts.odoo.com/oauth2/auth", false),
+            ("https://www.youtube.com/embed/x", false),
+            ("http://erp.example.com/", false),
+            ("https://erp.example.com.evil.test/", false),
+            ("data:text/html,hi", false),
+            ("mailto:a@example.com", false),
+            ("file:///etc/passwd", false),
+            ("tauri://localhost/index.html", false),
+        ];
+        for (url, expected) in cases {
+            let inside = is_inside(&instance, &Url::parse(url).unwrap());
+            assert_eq!(inside, expected, "{url}");
         }
     }
 

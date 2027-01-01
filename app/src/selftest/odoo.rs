@@ -2,11 +2,15 @@
 
 use std::{thread, time::Duration};
 
-use client_core::{DeveloperMode, InstanceId};
+use client_core::{DeveloperMode, InstanceId, TabId};
+use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use super::{Events, Outcome, Page, Report, downloaded, instance, same, text, wait};
-use crate::shell::{self, Shell};
+use super::{Events, Outcome, Page, Report, downloaded, instance, same, text, wait, watcher};
+use crate::{
+    shell::{self, Shell},
+    tab_menu::{Entry, run as choose},
+};
 
 const SERVICES: &str = "const services = odoo.__WOWL_DEBUG__.root.env.services;";
 
@@ -144,22 +148,146 @@ pub fn run(app: &AppHandle, report: &mut Report, target: &str) -> Outcome {
     report.add("a chat message reaches a tab in the background", {
         thread::sleep(Duration::from_secs(5));
         let hidden = admin.js("document.visibilityState")?;
-        demo.run(&format!(
-            "{SERVICES}
-             const [user] = await services.orm.searchRead('res.users', [['login', '=', 'admin']], ['id']);
-             const chat = await services['mail.store'].getChat({{ userId: user.id }});
-             await (chat.thread ?? chat).post('{hello}');"
-        ))
-        .and_then(|_| same(hidden, "hidden".into()))
-        .and_then(|()| wait("the notification", || notified.find("body", &hello)))
-        .and_then(|_| {
-            thread::sleep(Duration::from_secs(2));
-            let all = notified.all();
-            let shown = all.iter().filter(|n| n["body"] == hello.as_str()).count();
-            same(shown, 1)
+        say(&demo, &hello)
+            .and_then(|()| same(hidden, "hidden".into()))
+            .and_then(|()| wait("the notification", || notified.find("body", &hello)))
+            .and_then(|_| {
+                thread::sleep(Duration::from_secs(2));
+                let all = notified.all();
+                let shown = all.iter().filter(|n| n["body"] == hello.as_str()).count();
+                same(shown, 1)
+            })
+    });
+
+    // Only one tab of admin is left from here on, and it sleeps.
+    let others = app.state::<Shell>().snapshot().tabs.into_iter();
+    let others = others.filter(|tab| tab.instance == admin_id && tab.id != admin.tab);
+    let others: Vec<TabId> = others.map(|tab| tab.id).collect();
+    shell::close_tabs(app, &others).map_err(text)?;
+    report.add(
+        "a chat message for someone whose tabs all sleep arrives through the watcher, and counts as unread",
+        while_shown(app, admin_id, admin.tab, &demo, &notified),
+    );
+    #[cfg(target_os = "macos")]
+    report.add(
+        "the same with a watcher that loads while the app is hidden",
+        while_hidden(app, admin_id, admin.tab, &demo, &notified),
+    );
+    Ok(())
+}
+
+/// Writes to admin in the chat, as whoever is signed in to a page.
+fn say(from: &Page, message: &str) -> Outcome {
+    from.run(&format!(
+        "{SERVICES}
+         const [user] = await services.orm.searchRead('res.users', [['login', '=', 'admin']], ['id']);
+         const chat = await services['mail.store'].getChat({{ userId: user.id }});
+         await (chat.thread ?? chat).post('{message}');"
+    ))
+    .map(|_| ())
+}
+
+/// Puts the only tab of admin to sleep and writes to them. `how` names the case
+/// in what the run prints: what the watcher weighs and whether Odoo drew in it.
+fn through_the_watcher(
+    app: &AppHandle,
+    admin: InstanceId,
+    tab: TabId,
+    from: &Page,
+    notified: &Events,
+    how: &str,
+) -> Outcome {
+    let shell = app.state::<Shell>();
+    tauri::async_runtime::block_on(choose(app, Entry::Sleep, tab)).map_err(text)?;
+    let watcher = watcher(app, admin, tab)?;
+    // Like a tab, it needs a moment to connect.
+    thread::sleep(Duration::from_secs(8));
+    watcher.js(
+        "{ const play = HTMLMediaElement.prototype.play;
+           HTMLMediaElement.prototype.play = function () {
+               const played = play.call(this);
+               window.__sound = 'asked';
+               played.then(() => (window.__sound = 'played'), (error) => (window.__sound = error.name));
+               return played;
+           }; 0 }",
+    )?;
+    // The app looks after it every minute, and a page of Odoo stays.
+    watcher.js("window.__old = true; 0")?;
+    super::tend(app, u64::MAX, Duration::ZERO);
+    let kept = super::watcher(app, admin, tab)?.js("window.__old")?;
+    same(kept, true.into()).map_err(|error| format!("it got another page: {error}"))?;
+    let message = format!("para quien duerme {} {how}", std::process::id());
+    say(from, &message)?;
+    let heard = wait("the notification", || notified.find("body", &message));
+    let counted = heard.and_then(|heard| {
+        let of = serde_json::to_value(admin).map_err(text)?;
+        same((&heard["tab"], &heard["instance"]), (&Value::Null, &of))?;
+        wait("the unread count", || {
+            let unread = shell.snapshot().unread;
+            unread.get(&admin).filter(|count| **count > 0).copied()
         })
     });
-    Ok(())
+    // The sound starts a moment after it is asked for.
+    let _ = wait("the sound", || {
+        (watcher.js("window.__sound ?? 'none'").ok()? != "asked").then_some(())
+    });
+    let state = watcher.js(
+        "[document.visibilityState, 'drew: ' + Boolean(window.odoo?.__WOWL_DEBUG__), document.title,
+          document.getElementsByTagName('*').length + ' elements', 'sound: ' + (window.__sound ?? 'none')].join(', ')",
+    );
+    let state = state.as_ref().ok().and_then(Value::as_str);
+    #[cfg(target_os = "macos")]
+    let weight = super::footprint(&watcher.webview)
+        .map_or_else(String::new, |bytes| format!("{} MB, ", bytes >> 20));
+    #[cfg(not(target_os = "macos"))]
+    let weight = String::new();
+    println!(
+        "      the watcher, {how}: {weight}{}",
+        state.unwrap_or("no answer")
+    );
+    counted.map(|_| ())
+}
+
+fn while_shown(
+    app: &AppHandle,
+    admin: InstanceId,
+    tab: TabId,
+    from: &Page,
+    notified: &Events,
+) -> Outcome {
+    // In front its pages draw, which a locked screen does not let them. The
+    // message has to arrive anyway, and the run prints how the page was.
+    #[cfg(target_os = "macos")]
+    let _ = super::to_the_front(app);
+    through_the_watcher(app, admin, tab, from, notified, "app shown")
+}
+
+/// The window is often out of sight when a tab goes to sleep by itself, and there
+/// WebKit never draws a page that loads.
+#[cfg(target_os = "macos")]
+fn while_hidden(
+    app: &AppHandle,
+    admin: InstanceId,
+    tab: TabId,
+    from: &Page,
+    notified: &Events,
+) -> Outcome {
+    let window = app.get_window(shell::WINDOW).ok_or("no window")?;
+    // The watcher of before goes, and the next one loads with the app hidden.
+    super::in_front(app, tab)?;
+    from.activate()?;
+    // The same request that the close button makes.
+    window.close().map_err(text)?;
+    wait("the app to hide", || {
+        (super::hidden(app) == Some(true)).then_some(())
+    })?;
+    let outcome = through_the_watcher(app, admin, tab, from, notified, "app hidden");
+    let still = super::hidden(app);
+    shell::come_forward(app).map_err(text)?;
+    wait("the app to come back", || {
+        (super::hidden(app) == Some(false)).then_some(())
+    })?;
+    outcome.and(same(still, Some(true)))
 }
 
 fn one_order(app: &AppHandle, first: InstanceId, second: InstanceId, page: &Page) -> Outcome {
